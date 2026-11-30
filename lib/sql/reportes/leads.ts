@@ -46,7 +46,7 @@ type Cliente = {
 
 type LeadProducto = {
   id: string;
-  lead_id: string;
+  cliente_id: string;
   producto_id: string;
   estado: string;
   created_at: string;
@@ -219,16 +219,16 @@ async function obtenerLeadProductos(
   for (const lote of dividirEnLotes(clienteIds)) {
     for (let offset = 0; ; offset += 500) {
       const { data, error } = await supabaseAdmin
-        .from("lead_productos")
+        .from("lead_producto")
         .select(`
           id,
-          lead_id,
+          cliente_id,
           producto_id,
           estado,
           created_at,
           updated_at
         `)
-        .in("lead_id", lote)
+        .in("cliente_id", lote)
         .order("created_at", { ascending: false })
         .order("id", { ascending: false })
         .range(offset, offset + 499);
@@ -697,25 +697,25 @@ export async function getLeads(
   // 8. AGRUPAR PRODUCTOS POR CLIENTE
   // ========================================================
 
-  const operacionesPorCliente =
-    new Map<string, LeadProducto[]>();
+const operacionesPorCliente =
+  new Map<string, LeadProducto[]>();
 
-  for (const operacion of operaciones) {
-    if (
-      !operacionesPorCliente.has(
-        operacion.lead_id
-      )
-    ) {
-      operacionesPorCliente.set(
-        operacion.lead_id,
-        []
-      );
-    }
-
-    operacionesPorCliente
-      .get(operacion.lead_id)!
-      .push(operacion);
+for (const operacion of operaciones) {
+  if (
+    !operacionesPorCliente.has(
+      operacion.cliente_id
+    )
+  ) {
+    operacionesPorCliente.set(
+      operacion.cliente_id,
+      []
+    );
   }
+
+  operacionesPorCliente
+    .get(operacion.cliente_id)!
+    .push(operacion);
+}
 
   // ========================================================
   // 9. CONSTRUIR LISTADO FINAL

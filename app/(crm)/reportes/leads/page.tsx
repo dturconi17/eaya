@@ -4,6 +4,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import KPICard from "../components/KPICard";
+import EditarLeadModal from "./components/EditarLeadModal";
 
 import DatePicker, { registerLocale } from "react-datepicker";
 import { es } from "date-fns/locale";
@@ -638,6 +639,8 @@ export default function ListadoLeadsPage() {
     const [leadExpandido, setLeadExpandido] =
         useState<string | null>(null);
 
+    const [leadEditar, setLeadEditar] = useState<string | null>(null);
+    const [mensajeEdicion, setMensajeEdicion] = useState("");
     const [loading, setLoading] = useState(true);
 
     const [consultando, setConsultando] =
@@ -1226,6 +1229,27 @@ export default function ListadoLeadsPage() {
         }
     }
 
+    async function finalizarEdicion(modificado: boolean) {
+        setLeadEditar(null);
+        setMensajeEdicion(modificado ? "Cliente actualizado correctamente." : "No se detectaron modificaciones.");
+        if (!modificado) return;
+        setConsultando(true);
+        setError("");
+        try {
+            const pagina = reporte?.paginacion.pagina ?? 1;
+            let datos = await consultarLeads(filtrosAplicados, pagina);
+            if (pagina > Math.max(1, datos.paginacion.totalPaginas)) {
+                datos = await consultarLeads(filtrosAplicados, Math.max(1, datos.paginacion.totalPaginas));
+            }
+            setReporte(datos);
+        } catch {
+            setReporte(null);
+            setError("Los cambios se guardaron, pero no se pudo actualizar el listado. Volvé a aplicar los filtros.");
+        } finally {
+            setConsultando(false);
+        }
+    }
+
     function alternarDetalle(leadId: string) {
         setLeadExpandido((anterior) =>
             anterior === leadId ? null : leadId
@@ -1271,6 +1295,8 @@ export default function ListadoLeadsPage() {
     return (
         <div style={estilos.contenedor}>
 
+            {leadEditar && <EditarLeadModal key={leadEditar} leadId={leadEditar} onClose={() => setLeadEditar(null)} onSaved={finalizarEdicion} />}
+            {mensajeEdicion && <div role="status" style={{ background: "#dcfce7", color: "#166534", padding: 14, borderRadius: 8, marginBottom: 16 }}>{mensajeEdicion}</div>}
             {/* ENCABEZADO */}
 
             <div>
@@ -1763,7 +1789,7 @@ export default function ListadoLeadsPage() {
                                             <td style={estilos.td}>
                                                 <button
                                                     type="button"
-                                                    disabled={consultando}
+                                                    disabled={consultando || exportandoPDF}
                                                     aria-expanded={
                                                         leadExpandido === lead.id
                                                     }
@@ -1782,6 +1808,13 @@ export default function ListadoLeadsPage() {
                                                         ? "Ver menos"
                                                         : "Ver más"}
                                                 </button>
+                                                {(esAdmin || esSupervisor || esVendedor) && (
+                                                    <button type="button" disabled={consultando || exportandoPDF}
+                                                        onClick={() => { setMensajeEdicion(""); setLeadEditar(lead.id); }}
+                                                        style={{ ...estilos.botonSecundario, marginLeft: 8, color: "#2563eb" }}>
+                                                        Editar
+                                                    </button>
+                                                )}
                                             </td>
                                         </tr>
 

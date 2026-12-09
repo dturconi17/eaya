@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { supabaseAdmin } from "@/lib/supabaseAdmin";
 
-// Guardar este archivo como: app/api/geografia/[recurso]/route.ts
-const BASE = "https://apis.datos.gob.ar/georef/api";
 const RECURSOS = new Set(["provincias", "localidades"]);
 
 export async function GET(
@@ -9,60 +8,109 @@ export async function GET(
     context: { params: Promise<{ recurso: string }> }
 ) {
     const { recurso } = await context.params;
+
     if (!RECURSOS.has(recurso)) {
-        return NextResponse.json({ error: "Recurso inválido" }, { status: 404 });
+        return NextResponse.json(
+            { error: "Recurso inválido" },
+            { status: 404 }
+        );
     }
 
     const provincia = request.nextUrl.searchParams.get("provincia");
-    if (recurso === "localidades" && (!provincia || !/^\d{2}$/.test(provincia))) {
-        return NextResponse.json({ error: "Provincia inválida" }, { status: 400 });
+
+    if (
+        recurso === "localidades" &&
+        (!provincia || !/^\d{2}$/.test(provincia))
+    ) {
+        return NextResponse.json(
+            { error: "Provincia inválida" },
+            { status: 400 }
+        );
     }
 
     try {
-        const resultados: unknown[] = [];
-        const porPagina = 5000;
-        let total = 0;
+        // ==========================================
+        // PROVINCIAS
+        // ==========================================
+
+        if (recurso === "provincias") {
+            const { data, error } = await supabaseAdmin
+                .from("geo_provincias")
+                .select("id, nombre")
+                .eq("activo", true)
+                .order("nombre", { ascending: true });
+
+            if (error) throw error;
+
+            const resultados = data ?? [];
+
+            return NextResponse.json({
+                resultados,
+                total: resultados.length,
+            });
+        }
+
+        // ==========================================
+        // LOCALIDADES
+        // ==========================================
+
+        const resultados: {
+            id: string;
+            nombre: string;
+            centroide: {
+                lat: number | null;
+                lon: number | null;
+            };
+        }[] = [];
+
+        const porPagina = 500;
         let inicio = 0;
 
-        do {
-            const params = new URLSearchParams({
-                max: String(porPagina),
-                inicio: String(inicio),
-                campos: recurso === "provincias" ? "id,nombre" : "id,nombre,centroide",
-            });
-            if (recurso === "localidades" && provincia) {
-                params.set("provincia", provincia);
-            }
+        while (true) {
+            const { data, error } = await supabaseAdmin
+                .from("geo_localidades")
+                .select("id, nombre, latitud, longitud")
+                .eq("activo", true)
+                .eq("provincia_id", provincia)
+                .order("nombre", { ascending: true })
+                .order("id", { ascending: true })
+                .range(inicio, inicio + porPagina - 1);
 
-            const respuesta = await fetch(`${BASE}/${recurso}?${params}`, {
-                next: { revalidate: 86400 },
-                signal: AbortSignal.timeout(15000),
-            });
-            if (!respuesta.ok) throw new Error(`Georef respondió ${respuesta.status}`);
+            if (error) throw error;
 
-            const json = (await respuesta.json()) as {
-                total?: number;
-                provincias?: unknown[];
-                localidades?: unknown[];
-            };
+            const pagina = data ?? [];
 
-            const pagina =
-                recurso === "provincias"
-                    ? (json.provincias ?? [])
-                    : (json.localidades ?? []);
-           
+            resultados.push(
+                ...pagina.map((localidad) => ({
+                    id: localidad.id,
+                    nombre: localidad.nombre,
+                    centroide: {
+                        lat: localidad.latitud,
+                        lon: localidad.longitud,
+                    },
+                }))
+            );
 
-            resultados.push(...pagina);
-            total = json.total ?? resultados.length;
+            if (pagina.length < porPagina) break;
+
             inicio += pagina.length;
-            if (pagina.length === 0) break;
-        } while (inicio < total);
+        }
 
-        return NextResponse.json({ resultados, total: resultados.length });
+        return NextResponse.json({
+            resultados,
+            total: resultados.length,
+        });
+
     } catch (error) {
-        console.error("Error consultando Georef:", error);
+        console.error(
+            "Error consultando catálogo geográfico:",
+            error
+        );
+
         return NextResponse.json(
-            { error: "No se pudo consultar el catálogo geográfico" },
+            {
+                error: "No se pudo consultar el catálogo geográfico",
+            },
             { status: 502 }
         );
     }

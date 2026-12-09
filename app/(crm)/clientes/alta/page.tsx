@@ -70,7 +70,7 @@ type Provincia = { id: string; nombre: string };
 type Localidad = {
   id: string;
   nombre: string;
-  centroide?: { lat: number; lon: number } | null;
+  centroide?: { lat: number | null; lon: number | null } | null;
 };
 
 type RespuestaGeoref<T> = { resultados: T[] };
@@ -89,6 +89,7 @@ function AltaClienteContent() {
   const [provincias, setProvincias] = useState<Provincia[]>([]);
   const [localidades, setLocalidades] = useState<Localidad[]>([]);
   const [busquedaLocalidad, setBusquedaLocalidad] = useState("");
+  const [localidadManual, setLocalidadManual] = useState(false);
   const [cargandoProvincias, setCargandoProvincias] = useState(true);
   const [cargandoLocalidades, setCargandoLocalidades] = useState(false);
   const [errorGeografia, setErrorGeografia] = useState("");
@@ -134,12 +135,16 @@ function AltaClienteContent() {
         );
         if (!res.ok) throw new Error("No se pudieron obtener las localidades.");
         const json = (await res.json()) as RespuestaGeoref<Localidad>;
-        setLocalidades(ordenarPorNombre(json.resultados ?? []));
+        if (controller.signal.aborted) return;
+        const items = ordenarPorNombre(json.resultados ?? []);
+        setLocalidades(items);
+        if (items.length === 0) setLocalidadManual(true);
       } catch (error) {
         if (!controller.signal.aborted) {
           setErrorGeografia(
             error instanceof Error ? error.message : "Error al cargar localidades."
           );
+          setLocalidadManual(true);
         }
       } finally {
         if (!controller.signal.aborted) setCargandoLocalidades(false);
@@ -209,7 +214,8 @@ function AltaClienteContent() {
     if (!form.sexo) return "Seleccioná el sexo.";
     if (!form.estado_civil) return "Seleccioná el estado civil.";
     if (!form.provincia_id) return "Seleccioná la provincia.";
-    if (!form.localidad_id || !form.localidad) return "Seleccioná la localidad.";
+    if (localidadManual && !form.localidad.trim()) return "Ingresá la localidad.";
+    if (!localidadManual && (!form.localidad_id || !form.localidad.trim())) return "Seleccioná la localidad.";
     if (!form.actividad) return "Seleccioná la actividad.";
     if (phoneError) return "El número de teléfono no es válido.";
 
@@ -249,12 +255,12 @@ function AltaClienteContent() {
           fecha_nacimiento: form.fecha_nacimiento || null,
           email: form.email.trim() || null,
           celular: form.celular || null,
-          localidad: form.localidad,
+          localidad: form.localidad.trim(),
           provincia: form.provincia,
           provincia_id: form.provincia_id,
-          localidad_id: form.localidad_id,
-          localidad_latitud: form.localidad_latitud,
-          localidad_longitud: form.localidad_longitud,
+          localidad_id: localidadManual ? null : form.localidad_id || null,
+          localidad_latitud: localidadManual ? null : form.localidad_latitud,
+          localidad_longitud: localidadManual ? null : form.localidad_longitud,
           sexo: form.sexo,
           estado_civil: form.estado_civil,
           cantidad_hijos: Number(form.cantidad_hijos || 0),
@@ -470,6 +476,10 @@ function AltaClienteContent() {
                       localidad_longitud: null,
                     }));
                     setBusquedaLocalidad("");
+                    setLocalidadManual(false);
+                    setLocalidades([]);
+                    setCargandoLocalidades(Boolean(id));
+                    setErrorGeografia("");
                     setMensaje("");
                     setTipoMensaje("");
                   }}
@@ -489,58 +499,99 @@ function AltaClienteContent() {
 
               <Field label="Localidad" required>
                 <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                  <input
-                    type="search"
-                    placeholder="Buscar localidad por nombre..."
-                    value={busquedaLocalidad}
-                    onChange={(event) => setBusquedaLocalidad(event.target.value)}
-                    disabled={!form.provincia_id || cargandoLocalidades || loading}
-                    style={styles.input}
-                    aria-label="Buscar localidad"
-                  />
-                  <div style={styles.selectWithIcon}>
-                    <MapPin size={18} style={styles.selectIcon} />
-                    <select
-                      value={form.localidad_id}
-                      onChange={(event) => {
-                        const seleccionada = localidades.find(
-                          (l) => l.id === event.target.value
-                        );
+                  {localidadManual ? (
+                    <>
+                      <input
+                        name="localidad"
+                        value={form.localidad}
+                        onChange={handleChange}
+                        placeholder="Ingresá el nombre de la localidad"
+                        aria-label="Localidad manual"
+                        style={styles.input}
+                        disabled={!form.provincia_id || cargandoLocalidades || loading}
+                      />
+                      <span style={{ fontSize: 12, color: "#64748b" }}>
+                        La ubicación quedará pendiente de normalización geográfica.
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <input
+                        type="search"
+                        placeholder="Buscar localidad por nombre..."
+                        value={busquedaLocalidad}
+                        onChange={(event) => setBusquedaLocalidad(event.target.value)}
+                        disabled={!form.provincia_id || cargandoLocalidades || loading}
+                        style={styles.input}
+                        aria-label="Buscar localidad"
+                      />
+                      <div style={styles.selectWithIcon}>
+                        <MapPin size={18} style={styles.selectIcon} />
+                        <select
+                          value={form.localidad_id}
+                          onChange={(event) => {
+                            const seleccionada = localidades.find(
+                              (l) => l.id === event.target.value
+                            );
+                            setForm((prev) => ({
+                              ...prev,
+                              localidad_id: seleccionada?.id ?? "",
+                              localidad: seleccionada?.nombre ?? "",
+                              localidad_latitud: seleccionada?.centroide?.lat ?? null,
+                              localidad_longitud: seleccionada?.centroide?.lon ?? null,
+                            }));
+                            setMensaje("");
+                            setTipoMensaje("");
+                          }}
+                          style={styles.selectIconInput}
+                          disabled={!form.provincia_id || cargandoLocalidades || loading}
+                        >
+                          <option value="">
+                            {!form.provincia_id
+                              ? "Primero seleccioná una provincia"
+                              : cargandoLocalidades
+                                ? "Cargando localidades..."
+                                : "Seleccioná una localidad"}
+                          </option>
+                          {form.localidad_id &&
+                            !localidadesFiltradas.some((l) => l.id === form.localidad_id) && (
+                              <option value={form.localidad_id}>{form.localidad}</option>
+                            )}
+                          {localidadesFiltradas.map((localidad) => (
+                            <option key={localidad.id} value={localidad.id}>
+                              {localidad.nombre}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      {form.provincia_id && !cargandoLocalidades && (
+                        <span style={{ fontSize: 12, color: "#64748b" }}>
+                          {localidadesFiltradas.length} localidades disponibles
+                        </span>
+                      )}
+                    </>
+                  )}
+                  {form.provincia_id && !cargandoLocalidades && (
+                    <button
+                      type="button"
+                      disabled={loading}
+                      style={{ ...styles.backButton, alignSelf: "flex-start", fontSize: 12 }}
+                      onClick={() => {
                         setForm((prev) => ({
                           ...prev,
-                          localidad_id: seleccionada?.id ?? "",
-                          localidad: seleccionada?.nombre ?? "",
-                          localidad_latitud: seleccionada?.centroide?.lat ?? null,
-                          localidad_longitud: seleccionada?.centroide?.lon ?? null,
+                          localidad: localidadManual ? "" : busquedaLocalidad.trim() || prev.localidad,
+                          localidad_id: "",
+                          localidad_latitud: null,
+                          localidad_longitud: null,
                         }));
+                        setLocalidadManual(!localidadManual);
+                        setBusquedaLocalidad("");
                         setMensaje("");
                         setTipoMensaje("");
                       }}
-                      style={styles.selectIconInput}
-                      disabled={!form.provincia_id || cargandoLocalidades || loading}
                     >
-                      <option value="">
-                        {!form.provincia_id
-                          ? "Primero seleccioná una provincia"
-                          : cargandoLocalidades
-                            ? "Cargando localidades..."
-                            : "Seleccioná una localidad"}
-                      </option>
-                      {form.localidad_id &&
-                        !localidadesFiltradas.some((l) => l.id === form.localidad_id) && (
-                          <option value={form.localidad_id}>{form.localidad}</option>
-                        )}
-                      {localidadesFiltradas.map((localidad) => (
-                        <option key={localidad.id} value={localidad.id}>
-                          {localidad.nombre}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  {form.provincia_id && !cargandoLocalidades && (
-                    <span style={{ fontSize: 12, color: "#64748b" }}>
-                      {localidadesFiltradas.length} localidades disponibles
-                    </span>
+                      {localidadManual ? "Volver al catálogo" : "Ingresar localidad manualmente"}
+                    </button>
                   )}
                 </div>
               </Field>

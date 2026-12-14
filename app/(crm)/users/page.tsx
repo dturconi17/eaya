@@ -382,7 +382,7 @@ export default function UsersPage() {
       return usersList.filter(
         (currentUser) =>
           currentUser.role ===
-            "supervisor" &&
+          "supervisor" &&
           currentUser.activo
       );
     }, [usersList]);
@@ -442,21 +442,21 @@ export default function UsersPage() {
 
           const matchesRole =
             roleFilter ===
-              "todos" ||
+            "todos" ||
             currentUser.role ===
-              roleFilter;
+            roleFilter;
 
           const matchesStatus =
             statusFilter ===
-              "todos" ||
+            "todos" ||
             (
               statusFilter ===
-                "activos" &&
+              "activos" &&
               currentUser.activo
             ) ||
             (
               statusFilter ===
-                "inactivos" &&
+              "inactivos" &&
               !currentUser.activo
             );
 
@@ -479,7 +479,7 @@ export default function UsersPage() {
       1,
       Math.ceil(
         filteredUsers.length /
-          PAGE_SIZE
+        PAGE_SIZE
       )
     );
 
@@ -539,9 +539,9 @@ export default function UsersPage() {
       (current) => {
         if (
           name ===
-            "role" &&
+          "role" &&
           value !==
-            "vendedor"
+          "vendedor"
         ) {
           return {
             ...current,
@@ -623,7 +623,7 @@ export default function UsersPage() {
 
     if (
       form.role ===
-        "vendedor" &&
+      "vendedor" &&
       !form.punto_venta_id
     ) {
       setError(
@@ -671,6 +671,17 @@ export default function UsersPage() {
       setError("");
       setMessage("");
 
+      const {
+        data: { session },
+        error: sessionError,
+      } = await supabase.auth.getSession();
+
+      if (sessionError || !session?.access_token) {
+        throw new Error(
+          "Tu sesión venció. Volvé a iniciar sesión."
+        );
+      }
+
       const response =
         await fetch(
           "/api/admin/create-user",
@@ -678,8 +689,8 @@ export default function UsersPage() {
             method: "POST",
 
             headers: {
-              "Content-Type":
-                "application/json",
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${session.access_token}`,
             },
 
             body:
@@ -710,7 +721,7 @@ export default function UsersPage() {
       ) {
         throw new Error(
           responseData.error ||
-            "No se pudo crear el usuario."
+          "No se pudo crear el usuario."
         );
       }
 
@@ -912,7 +923,7 @@ export default function UsersPage() {
   ) {
     if (
       selectedUser.id ===
-        user?.id &&
+      user?.id &&
       selectedUser.activo
     ) {
       setError(
@@ -932,14 +943,12 @@ export default function UsersPage() {
     const confirmed =
       window.confirm(
         newStatus
-          ? `¿Querés reactivar a ${
-              selectedUser.full_name ||
-              selectedUser.email
-            }?\n\nEl usuario volverá a tener acceso al CRM.`
-          : `¿Querés desactivar a ${
-              selectedUser.full_name ||
-              selectedUser.email
-            }?\n\nEl usuario conservará todo su historial, pero no podrá acceder al CRM.`
+          ? `¿Querés reactivar a ${selectedUser.full_name ||
+          selectedUser.email
+          }?\n\nEl usuario volverá a tener acceso al CRM.`
+          : `¿Querés desactivar a ${selectedUser.full_name ||
+          selectedUser.email
+          }?\n\nEl usuario conservará todo su historial, pero no podrá acceder al CRM.`
       );
 
     if (!confirmed) {
@@ -954,6 +963,17 @@ export default function UsersPage() {
       setError("");
       setMessage("");
 
+      const {
+        data: { session },
+        error: sessionError,
+      } = await supabase.auth.getSession();
+
+      if (sessionError || !session?.access_token) {
+        throw new Error(
+          "Tu sesión venció. Volvé a iniciar sesión."
+        );
+      }
+
       const response =
         await fetch(
           "/api/admin/toggle-user-status",
@@ -961,8 +981,8 @@ export default function UsersPage() {
             method: "PATCH",
 
             headers: {
-              "Content-Type":
-                "application/json",
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${session.access_token}`,
             },
 
             body:
@@ -990,7 +1010,7 @@ export default function UsersPage() {
       ) {
         throw new Error(
           responseData.error ||
-            `No se pudo ${action} el usuario.`
+          `No se pudo ${action} el usuario.`
         );
       }
 
@@ -1352,8 +1372,8 @@ export default function UsersPage() {
                 setRoleFilter(
                   event.target
                     .value as
-                    | "todos"
-                    | Role
+                  | "todos"
+                  | Role
                 )
               }
               className={
@@ -1442,7 +1462,7 @@ export default function UsersPage() {
           </strong>{" "}
           usuario
           {filteredUsers.length ===
-          1
+            1
             ? ""
             : "s"}
         </div>
@@ -1630,7 +1650,7 @@ export default function UsersPage() {
                             }
                             disabled={
                               savingId ===
-                                currentUser.id ||
+                              currentUser.id ||
                               !currentUser.activo
                             }
                             className={
@@ -1660,10 +1680,9 @@ export default function UsersPage() {
                           <span
                             className={
                               styles[
-                                `role_${
-                                  currentUser.role ||
-                                  "vendedor"
-                                }`
+                              `role_${currentUser.role ||
+                              "vendedor"
+                              }`
                               ]
                             }
                           >
@@ -1677,7 +1696,7 @@ export default function UsersPage() {
 
                         <td>
                           {currentUser.role ===
-                          "vendedor" ? (
+                            "vendedor" ? (
                             <select
                               value={
                                 currentUser.supervisor_id ||
@@ -1695,7 +1714,7 @@ export default function UsersPage() {
                               }
                               disabled={
                                 savingId ===
-                                  currentUser.id ||
+                                currentUser.id ||
                                 !currentUser.activo
                               }
                               className={
@@ -1747,7 +1766,7 @@ export default function UsersPage() {
 
                         <td>
                           {currentUser.role ===
-                          "vendedor" ? (
+                            "vendedor" ? (
                             <select
                               value={
                                 currentUser.punto_venta_id ||
@@ -1765,7 +1784,7 @@ export default function UsersPage() {
                               }
                               disabled={
                                 savingId ===
-                                  currentUser.id ||
+                                currentUser.id ||
                                 !currentUser.activo
                               }
                               className={
@@ -1783,7 +1802,7 @@ export default function UsersPage() {
                                   ) =>
                                     punto.activo ||
                                     punto.id ===
-                                      currentUser.punto_venta_id
+                                    currentUser.punto_venta_id
                                 )
                                 .map(
                                   (
@@ -1864,10 +1883,10 @@ export default function UsersPage() {
                               }
                               disabled={
                                 statusChangingId ===
-                                  currentUser.id ||
+                                currentUser.id ||
                                 (
                                   currentUser.id ===
-                                    user?.id &&
+                                  user?.id &&
                                   currentUser.activo
                                 )
                               }
@@ -1887,11 +1906,11 @@ export default function UsersPage() {
                               )}
 
                               {statusChangingId ===
-                              currentUser.id
+                                currentUser.id
                                 ? "Procesando..."
                                 : currentUser.activo
-                                ? "Desactivar"
-                                : "Reactivar"}
+                                  ? "Desactivar"
+                                  : "Reactivar"}
                             </button>
                           </div>
                         </td>
@@ -2203,68 +2222,68 @@ export default function UsersPage() {
 
                 {form.role ===
                   "vendedor" && (
-                  <div
-                    className={
-                      styles.fullField
-                    }
-                  >
-                    <label
+                    <div
                       className={
-                        styles.label
+                        styles.fullField
                       }
                     >
-                      Punto de venta *
-                    </label>
+                      <label
+                        className={
+                          styles.label
+                        }
+                      >
+                        Punto de venta *
+                      </label>
 
-                    <select
-                      name="punto_venta_id"
-                      value={
-                        form.punto_venta_id
-                      }
-                      onChange={
-                        updateForm
-                      }
-                      className={
-                        styles.select
-                      }
-                      disabled={
-                        creating
-                      }
-                      required
-                    >
-                      <option value="">
-                        Seleccionar punto
-                        de venta
-                      </option>
+                      <select
+                        name="punto_venta_id"
+                        value={
+                          form.punto_venta_id
+                        }
+                        onChange={
+                          updateForm
+                        }
+                        className={
+                          styles.select
+                        }
+                        disabled={
+                          creating
+                        }
+                        required
+                      >
+                        <option value="">
+                          Seleccionar punto
+                          de venta
+                        </option>
 
-                      {puntosVenta
-                        .filter(
-                          (
-                            punto
-                          ) =>
-                            punto.activo
-                        )
-                        .map(
-                          (
-                            punto
-                          ) => (
-                            <option
-                              key={
-                                punto.id
-                              }
-                              value={
-                                punto.id
-                              }
-                            >
-                              {
-                                punto.nombre
-                              }
-                            </option>
+                        {puntosVenta
+                          .filter(
+                            (
+                              punto
+                            ) =>
+                              punto.activo
                           )
-                        )}
-                    </select>
-                  </div>
-                )}
+                          .map(
+                            (
+                              punto
+                            ) => (
+                              <option
+                                key={
+                                  punto.id
+                                }
+                                value={
+                                  punto.id
+                                }
+                              >
+                                {
+                                  punto.nombre
+                                }
+                              </option>
+                            )
+                          )}
+                      </select>
+                    </div>
+                  )}
               </div>
 
               {error &&

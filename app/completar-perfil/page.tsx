@@ -16,6 +16,7 @@ export default function CompletarPerfil() {
   const [loading, setLoading] = useState(false)
 
   const guardar = async () => {
+    if (!user?.id) return
     if (!nombre || !sexo || !fecha) return
 
     setLoading(true)

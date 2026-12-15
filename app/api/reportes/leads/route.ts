@@ -4,7 +4,7 @@ import {
   NextResponse,
 } from "next/server";
 
-import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { requireActiveUser } from "@/lib/auth/requireActiveUser";
 
 import { getLeads } from "@/lib/sql/reportes/leads";
 
@@ -21,34 +21,24 @@ export async function GET(req: NextRequest) {
     // 1. VALIDAR TOKEN
     // ======================================================
 
-    const token = req.headers
-      .get("Authorization")
-      ?.replace(/^Bearer\s+/i, "");
+    const auth = await requireActiveUser(req);
 
-    if (!token) {
+    if (!auth.ok) {
       return NextResponse.json(
+        { error: auth.error },
         {
-          error: "No autorizado",
-        },
-        {
-          status: 401,
+          status: auth.status,
+          headers: {
+            "Cache-Control": "private, no-store",
+          },
         }
       );
     }
 
-    const {
-      data: { user },
-      error,
-    } = await supabaseAdmin.auth.getUser(token);
-
-    if (error || !user) {
+    if (!auth.userId) {
       return NextResponse.json(
-        {
-          error: "Token inválido",
-        },
-        {
-          status: 401,
-        }
+        { error: "No se pudo identificar al usuario" },
+        { status: 500 }
       );
     }
 
@@ -121,7 +111,7 @@ export async function GET(req: NextRequest) {
     // 4. EJECUTAR REPORTE
     // ======================================================
 
-    const reporte = await getLeads(user.id, {
+    const reporte = await getLeads(auth.userId, {
       desde,
       hasta,
       supervisorId,

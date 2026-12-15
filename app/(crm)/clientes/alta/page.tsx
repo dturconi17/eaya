@@ -75,6 +75,45 @@ type Localidad = {
 
 type RespuestaGeoref<T> = { resultados: T[] };
 
+async function fetchGeografia(
+  url: string,
+  signal: AbortSignal
+): Promise<Response> {
+  const {
+    data: { session },
+    error,
+  } = await supabase.auth.getSession();
+
+  if (error || !session?.access_token) {
+    throw new Error(
+      "Tu sesión no está disponible. Volvé a iniciar sesión."
+    );
+  }
+
+  const response = await fetch(url, {
+    method: "GET",
+    signal,
+    cache: "no-store",
+    headers: {
+      Authorization: `Bearer ${session.access_token}`,
+    },
+  });
+
+  if (response.status === 401) {
+    throw new Error(
+      "Tu sesión venció o no es válida."
+    );
+  }
+
+  if (response.status === 403) {
+    throw new Error(
+      "No tenés permisos para consultar el catálogo geográfico."
+    );
+  }
+
+  return response;
+}
+
 function ordenarPorNombre<T extends { nombre: string }>(items: T[]): T[] {
   return [...items].sort((a, b) =>
     a.nombre.localeCompare(b.nombre, "es", { sensitivity: "base" })
@@ -98,9 +137,10 @@ function AltaClienteContent() {
     const controller = new AbortController();
     async function cargarProvincias() {
       try {
-        const res = await fetch("/api/geografia/provincias", {
-          signal: controller.signal,
-        });
+        const res = await fetchGeografia(
+          "/api/geografia/provincias",
+          controller.signal
+        );
         if (!res.ok) throw new Error("No se pudieron obtener las provincias.");
         const json = (await res.json()) as RespuestaGeoref<Provincia>;
         setProvincias(ordenarPorNombre(json.resultados ?? []));
@@ -129,9 +169,9 @@ function AltaClienteContent() {
       setErrorGeografia("");
       setLocalidades([]);
       try {
-        const res = await fetch(
+        const res = await fetchGeografia(
           `/api/geografia/localidades?provincia=${encodeURIComponent(form.provincia_id)}`,
-          { signal: controller.signal }
+          controller.signal
         );
         if (!res.ok) throw new Error("No se pudieron obtener las localidades.");
         const json = (await res.json()) as RespuestaGeoref<Localidad>;

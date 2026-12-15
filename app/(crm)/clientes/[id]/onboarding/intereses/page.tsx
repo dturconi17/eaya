@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import {
     AlertCircle,
@@ -53,7 +53,7 @@ type Trigger = {
     id: string;
     pregunta_id: string;
     producto_id: string;
-    valor_disparador: number;
+    valor_disparador: number | string | null;
     activo: boolean;
 };
 
@@ -81,11 +81,11 @@ export default function OnboardingInteresesPage() {
 
     const [cliente, setCliente] = useState<Cliente | null>(null);
     const [preguntas, setPreguntas] = useState<Pregunta[]>([]);
-    const [triggers, setTriggers] = useState<Trigger[]>([]);
     const [respuestas, setRespuestas] = useState<Record<string, RespuestaEstado>>({});
     const [categoriaActiva, setCategoriaActiva] = useState("Todas");
     const [loading, setLoading] = useState(true);
     const [guardando, setGuardando] = useState(false);
+    const guardandoRef = useRef(false);
     const [mensaje, setMensaje] = useState("");
     const [tipoMensaje, setTipoMensaje] = useState<"success" | "error" | "">("");
 
@@ -117,6 +117,12 @@ export default function OnboardingInteresesPage() {
     async function cargarPantalla() {
         try {
             setLoading(true);
+            setCliente(null);
+            setPreguntas([]);
+            setRespuestas({});
+            setMensaje("");
+            setTipoMensaje("");
+            setCategoriaActiva("Todas");
             const [clienteRes, preguntasRes, triggersRes, respuestasRes, productosRes] =
                 await Promise.all([
                     supabase
@@ -196,7 +202,6 @@ export default function OnboardingInteresesPage() {
 
             setCliente(clienteRes.data as Cliente);
             setPreguntas(preguntasCargadas);
-            setTriggers(triggersVigentes);
             setRespuestas(respuestasMapeadas);
         } catch (error: any) {
             mostrarMensaje(error.message || "No se pudo cargar el relevamiento.", "error");
@@ -300,66 +305,8 @@ export default function OnboardingInteresesPage() {
         actualizarRespuesta(preguntaId, { seleccion_multiple: siguientes });
     }
 
-    function evaluarTriggers() {
-        const coincidencias = triggers
-            .map((trigger) => {
-                const pregunta = preguntas.find(
-                    (item) => item.id === trigger.pregunta_id
-                );
-
-                if (
-                    !pregunta ||
-                    (pregunta.tipo_respuesta !== "binaria" &&
-                        pregunta.tipo_respuesta !== "ternaria")
-                ) {
-                    return null;
-                }
-
-                const respuesta = respuestas[trigger.pregunta_id]?.valor;
-
-                const respuestaNormalizada =
-                    respuesta === null || respuesta === undefined
-                        ? ""
-                        : String(respuesta).trim().toLowerCase();
-
-                const disparadorNormalizado =
-                    trigger.valor_disparador === null ||
-                        trigger.valor_disparador === undefined
-                        ? ""
-                        : String(trigger.valor_disparador)
-                            .trim()
-                            .toLowerCase();
-
-                if (respuestaNormalizada !== disparadorNormalizado) {
-                    return null;
-                }
-
-                return {
-                    producto_id: trigger.producto_id,
-                    trigger_id: trigger.id,
-                    pregunta_id: trigger.pregunta_id,
-                    valor_respuesta: Number(respuesta),
-                };
-            })
-            .filter(Boolean) as {
-                producto_id: string;
-                trigger_id: string;
-                pregunta_id: string;
-                valor_respuesta: number;
-            }[];
-
-        const unicas = new Map<string, (typeof coincidencias)[number]>();
-
-        for (const coincidencia of coincidencias) {
-            if (!unicas.has(coincidencia.producto_id)) {
-                unicas.set(coincidencia.producto_id, coincidencia);
-            }
-        }
-
-        return Array.from(unicas.values());
-    }
-
     async function guardarYContinuar() {
+        if (guardandoRef.current || !cliente || cliente.id !== clienteId) return;
         const faltantes = preguntas.filter(
             (pregunta) => !respuestaCompleta(pregunta, respuestas[pregunta.id])
         );
@@ -372,101 +319,34 @@ export default function OnboardingInteresesPage() {
             return;
         }
 
+        guardandoRef.current = true;
         try {
             setGuardando(true);
-            const { data: { user } } = await supabase.auth.getUser();
-            if (!user) throw new Error("No se pudo identificar al usuario autenticado.");
-
-            const ahora = new Date().toISOString();
-
-            const filasRespuestas = preguntas.map((pregunta) => ({
-                cliente_id: clienteId,
-                pregunta_id: pregunta.id,
-
-                respuesta: {
-                    tipo: pregunta.tipo_respuesta,
-                    valor: valorRespuesta(
-                        pregunta,
-                        respuestas[pregunta.id]
-                    ),
-                },
-
-                observacion: null,
-                vigente: true,
-                created_by: user.id,
-                updated_by: user.id,
-                updated_at: ahora,
-            }));
-
-            const { error: respuestasError } = await supabase
-                .from("clientes_respuestas")
-                .upsert(filasRespuestas, { onConflict: "cliente_id,pregunta_id" });
-
-            if (respuestasError) throw respuestasError;
-
-            const sugerencias = evaluarTriggers();
-
-            const { error: limpiarError } = await supabase
-                .from("clientes_productos_sugeridos")
-                .delete()
-                .eq("cliente_id", clienteId)
-                .eq("estado", "pendiente");
-
-            if (limpiarError) throw limpiarError;
-
-            if (sugerencias.length > 0) {
-                const { data: creadas, error: sugerenciasError } = await supabase
-                    .from("clientes_productos_sugeridos")
-                    .insert(
-                        sugerencias.map((s) => ({
-                            cliente_id: clienteId,
-                            producto_id: s.producto_id,
-                            estado: "pendiente",
-                            origen: "trigger",
-                            created_by: user.id,
-                        }))
-                    )
-                    .select("id, producto_id");
-
-                if (sugerenciasError) throw sugerenciasError;
-
-                const motivos = (creadas ?? []).flatMap((creada) =>
-                    sugerencias
-                        .filter((s) => s.producto_id === creada.producto_id)
-                        .map((s) => ({
-                            sugerencia_id: creada.id,
-                            trigger_id: s.trigger_id,
-                            pregunta_id: s.pregunta_id,
-                            valor_respuesta: s.valor_respuesta,
-                        }))
-                );
-
-                if (motivos.length > 0) {
-                    const { error: motivosError } = await supabase
-                        .from("clientes_productos_sugeridos_motivos")
-                        .insert(motivos);
-
-                    if (motivosError) throw motivosError;
-                }
+            setMensaje("");
+            setTipoMensaje("");
+            // El servidor determina permisos, preguntas vigentes, tipos,
+            // disparadores, sugerencias y estado del onboarding.
+            const valores = Object.fromEntries(
+                preguntas.map((pregunta) => [
+                    pregunta.id,
+                    valorRespuesta(pregunta, respuestas[pregunta.id]),
+                ])
+            );
+            const { data, error } = await supabase.rpc("guardar_relevamiento_intereses", {
+                p_cliente_id: clienteId,
+                p_respuestas: valores,
+            });
+            if (error) throw error;
+            if (data?.ok !== true) {
+                throw new Error("No se confirmó el guardado del relevamiento.");
             }
 
-            const { error: clienteError } = await supabase
-                .from("clientes")
-                .update({
-                    onboarding_etapa: "productos",
-                })
-                .eq("id", clienteId);
-
-            if (clienteError) throw clienteError;
-
             mostrarMensaje("Respuestas guardadas. Preparando productos...", "success");
-
-            window.setTimeout(() => {
-                router.push(`/clientes/${clienteId}/onboarding/productos`);
-            }, 600);
+            router.push(`/clientes/${clienteId}/onboarding/productos`);
         } catch (error: any) {
-            mostrarMensaje(error.message || "No fue posible guardar el relevamiento.", "error");
+            mostrarMensaje(error?.message || "No fue posible guardar el relevamiento.", "error");
         } finally {
+            guardandoRef.current = false;
             setGuardando(false);
         }
     }
@@ -610,6 +490,22 @@ return (
 
     if (loading) {
         return <main style={styles.page}><div style={styles.loading}>Cargando relevamiento...</div></main>;
+    }
+
+    if (!cliente || cliente.id !== clienteId) {
+        return (
+            <main style={styles.page}>
+                <div style={styles.container}>
+                    <div style={styles.errorBox}><AlertCircle size={19} />
+                        {mensaje || "No se pudo acceder al relevamiento."}
+                    </div>
+                    <button type="button" style={styles.backButton}
+                        onClick={() => router.push(`/clientes/${clienteId}`)}>
+                        Volver a la ficha
+                    </button>
+                </div>
+            </main>
+        );
     }
 
     return (

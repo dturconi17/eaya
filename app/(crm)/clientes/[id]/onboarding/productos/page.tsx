@@ -1,5 +1,5 @@
 "use client";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import {
   AlertCircle,
@@ -12,12 +12,25 @@ import {
   User,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
-import { registrarEventoCliente } from "@/lib/cliente-eventos";
 type Cliente = {
   id: string;
   nombre: string;
   apellido: string;
   numero_documento: string;
+};
+type DisponibilidadComercial = {
+  producto_id: string;
+  producto_activo: boolean;
+  producto_vigente: boolean;
+  requiere_validacion: boolean;
+  maximo_por_cliente: number;
+  contrataciones_completadas: number | null;
+  reservas_pendientes: number | null;
+  cupos_disponibles: number | null;
+  operacion_pendiente_id: string | null;
+  puede_iniciar: boolean;
+  puede_continuar: boolean;
+  motivo: string;
 };
 type Producto = {
   id: string;
@@ -26,6 +39,8 @@ type Producto = {
   foto_path: string | null;
   activo: boolean;
   requiere_validacion: boolean;
+  requiere_validacion_crediticia: boolean;
+  disponibilidad: DisponibilidadComercial;
 };
 type Motivo = {
   id: string;
@@ -81,8 +96,7 @@ export default function OnboardingProductosPage() {
   const [resultados, setResultados] = useState<
     Record<string, ResultadoEstado>
   >({});
-  const [cantidadesContratadas, setCantidadesContratadas] =
-    useState<Record<string, number>>({});
+  const guardandoRef = useRef(false);
   const [operacionesVU, setOperacionesVU] = useState<Record<string, OperacionVU>>({});
   const [consultandoVU, setConsultandoVU] = useState<string | null>(null);
   const [erroresVU, setErroresVU] = useState<Record<string, string>>({});
@@ -100,13 +114,11 @@ export default function OnboardingProductosPage() {
     }
   }, [clienteId]);
   const productosRecomendados = useMemo(() => {
-    return sugerencias
-      .filter((sugerencia) => sugerencia.producto)
-      .map((sugerencia) => ({
-        ...sugerencia.producto!,
-        sugerencia,
-      }));
-  }, [sugerencias]);
+    return sugerencias.flatMap((sugerencia) => {
+      const producto = productos.find((p) => p.id === sugerencia.producto_id);
+      return producto ? [{ ...producto, sugerencia }] : [];
+    });
+  }, [sugerencias, productos]);
   const idsRecomendados = useMemo(() => {
     return new Set(
       productosRecomendados.map((producto) => producto.id)
@@ -122,6 +134,13 @@ export default function OnboardingProductosPage() {
       setLoading(true);
       setMensaje("");
       setTipoMensaje("");
+      setCliente(null);
+      setProductos([]);
+      setSugerencias([]);
+      setOperacionesVU({});
+      setErroresVU({});
+      setResultados({});
+      setResultadosGuardados({});
       const clienteRes = await supabase
         .from("clientes")
         .select("id, nombre, apellido, numero_documento")
@@ -131,59 +150,35 @@ export default function OnboardingProductosPage() {
         console.error("Error cargando cliente:", clienteRes.error);
         throw clienteRes.error;
       }
-      // Identificar la sucursal del vendedor autenticado. Sin sucursal no hay catálogo.
-      const { data: authData, error: authError } = await supabase.auth.getUser();
-      if (authError || !authData.user) {
-        throw new Error("No se pudo identificar al vendedor autenticado.");
+      // La RPC es la fuente de verdad de permisos, catálogo, cupos y reservas.
+      const { data: disponibilidadData, error: disponibilidadError } =
+        await supabase.rpc("consultar_disponibilidad_comercial", {
+          p_cliente_id: clienteId,
+        });
+      if (disponibilidadError) throw disponibilidadError;
+      const disponibilidades = (disponibilidadData ?? []) as DisponibilidadComercial[];
+      const productosCargados: Producto[] = [];
+      // Evitar listas IN demasiado largas; no filtrar por activo: una reserva
+      // anterior puede continuar aunque el producto haya dejado de estar vigente.
+      for (let i = 0; i < disponibilidades.length; i += 100) {
+        const lote = disponibilidades.slice(i, i + 100);
+        const { data, error } = await supabase
+          .from("productos")
+          .select("id, nombre, descripcion, foto_path, activo, requiere_validacion_crediticia")
+          .in("id", lote.map((item) => item.producto_id));
+        if (error) throw error;
+        for (const item of lote) {
+          const producto = (data ?? []).find((p) => p.id === item.producto_id);
+          if (!producto) throw new Error("No se pudieron cargar los datos de un producto autorizado.");
+          productosCargados.push({
+            ...producto,
+            activo: item.producto_activo,
+            requiere_validacion: item.requiere_validacion,
+            disponibilidad: item,
+          } as Producto);
+        }
       }
-      const { data: perfil, error: perfilError } = await supabase
-        .from("profiles")
-        .select("punto_venta_id")
-        .eq("id", authData.user.id)
-        .single();
-      if (perfilError) throw perfilError;
-      if (!perfil?.punto_venta_id) {
-        throw new Error("Tu usuario no tiene un punto de venta asignado. Contactá al administrador.");
-      }
-
-      const { data: puntoVenta, error: puntoVentaError } = await supabase
-        .from("puntos_venta")
-        .select("id, canal_id, activo")
-        .eq("id", perfil.punto_venta_id)
-        .single();
-      if (puntoVentaError) throw puntoVentaError;
-      if (!puntoVenta?.activo) {
-        throw new Error("Tu punto de venta no está activo.");
-      }
-      const { data: canal, error: canalError } = await supabase
-        .from("canales")
-        .select("id, activo")
-        .eq("id", puntoVenta.canal_id)
-        .single();
-      if (canalError) throw canalError;
-      if (!canal?.activo) {
-        throw new Error("El canal de tu punto de venta no está activo.");
-      }
-
-      const { data: asignaciones, error: asignacionesError } = await supabase
-        .from("producto_puntos_venta")
-        .select("producto_id")
-        .eq("punto_venta_id", puntoVenta.id)
-        .eq("canal_id", puntoVenta.canal_id);
-      if (asignacionesError) throw asignacionesError;
-      const productosPermitidos = new Set(
-        (asignaciones ?? []).map((asignacion) => asignacion.producto_id as string)
-      );
-
-      const productosRes = await supabase
-        .from("productos")
-        .select("id, nombre, descripcion, foto_path, activo, requiere_validacion")
-        .eq("activo", true)
-        .order("nombre", { ascending: true });
-      if (productosRes.error) {
-        console.error("Error cargando productos:", productosRes.error);
-        throw productosRes.error;
-      }
+      productosCargados.sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
       const sugerenciasRes = await supabase
         .from("clientes_productos_sugeridos")
         .select(
@@ -206,56 +201,30 @@ export default function OnboardingProductosPage() {
         `
         )
         .eq("cliente_id", clienteId)
-        .eq("estado", "pendiente");
+        .eq("estado", "pendiente")
+        .order("created_at", { ascending: true })
+        .order("id", { ascending: true });
       if (sugerenciasRes.error) {
         console.error("Error cargando sugerencias:", sugerenciasRes.error);
         throw sugerenciasRes.error;
       }
-      const contratacionesRes = await supabase
-        .from("lead_producto")
-        .select("id, producto_id")
-        .eq("cliente_id", clienteId)
-        .eq("estado", "completado");
-      if (contratacionesRes.error) {
-        console.error(
-          "Error cargando productos contratados:",
-          contratacionesRes.error
-        );
-        throw contratacionesRes.error;
-      }
-      const productosCargados = ((productosRes.data ?? []) as Producto[])
-        .filter((producto) => productosPermitidos.has(producto.id));
-      const sugerenciasConProducto = (sugerenciasRes.data ?? []).map(
-        (sugerencia: any) => ({
-          ...sugerencia,
-          producto:
-            productosCargados.find(
-              (producto) => producto.id === sugerencia.producto_id
-            ) ?? null,
-        })
-      );
+      // Una tarjeta por producto; si hay varias sugerencias se conserva
+      // la primera recomendación devuelta para ese producto.
+      const vistos = new Set<string>();
+      const sugerenciasConProducto = (sugerenciasRes.data ?? []).flatMap((sugerencia: any) => {
+        const producto = productosCargados.find((p) => p.id === sugerencia.producto_id);
+        if (!producto || vistos.has(producto.id)) return [];
+        vistos.add(producto.id);
+        return [{ ...sugerencia, producto }];
+      });
       setCliente(clienteRes.data as Cliente);
       setProductos(productosCargados);
       setSugerencias(sugerenciasConProducto as Sugerencia[]);
-      const cantidades: Record<string, number> = {};
-      for (const contratacion of contratacionesRes.data ?? []) {
-        const productoId = contratacion.producto_id;
-        cantidades[productoId] =
-          (cantidades[productoId] ?? 0) + 1;
-      }
-      setCantidadesContratadas(cantidades);
-      // Recuperar las operaciones pendientes para mostrar el enlace al volver.
-      const { data: pendientes, error: errorPendientes } = await supabase
-        .from("lead_producto")
-        .select("id, producto_id, created_at")
-        .eq("cliente_id", clienteId)
-        .eq("estado", "pendiente_datos")
-        .order("created_at", { ascending: false });
-      if (errorPendientes) throw errorPendientes;
       const porProducto: Record<string, OperacionVU> = {};
-      for (const op of pendientes ?? []) {
-        if (!porProducto[op.producto_id] && productosCargados.find(p => p.id === op.producto_id)?.requiere_validacion) {
-          porProducto[op.producto_id] = { leadProductoId: op.id, verificacion: null };
+      for (const producto of productosCargados) {
+        const d = producto.disponibilidad;
+        if (producto.requiere_validacion && d.puede_continuar && d.operacion_pendiente_id) {
+          porProducto[producto.id] = { leadProductoId: d.operacion_pendiente_id, verificacion: null };
         }
       }
       setOperacionesVU(porProducto);
@@ -274,8 +243,6 @@ export default function OnboardingProductosPage() {
           } catch { /* El vendedor puede actualizar manualmente el estado. */ }
         }));
       }
-      // No consultar VU automáticamente por cada tarjeta; se consulta a demanda.
-      setResultados({});
     } catch (error: any) {
       console.error("Error general cargarPantalla:", error);
       mostrarMensaje(
@@ -335,280 +302,127 @@ export default function OnboardingProductosPage() {
   }
   async function actualizarVU(productoId: string) {
     const operacion = operacionesVU[productoId];
-    if (!operacion) return;
+    if (!operacion || guardandoRef.current) return;
+    guardandoRef.current = true;
     setConsultandoVU(productoId);
     try {
       await pedirVU(productoId, operacion.leadProductoId, "GET");
     } catch (error: any) {
       setErroresVU(prev => ({ ...prev, [productoId]: error.message || "Error consultando VU" }));
     } finally {
+      guardandoRef.current = false;
       setConsultandoVU(null);
     }
   }
-  async function guardarResultado(
-    producto: Producto,
-    sugerencia?: Sugerencia
-  ) {
-    if (!productos.some((disponible) => disponible.id === producto.id)) {
-      mostrarMensaje("Este producto no está disponible para tu punto de venta.", "error");
+  async function guardarResultado(producto: Producto, sugerencia?: Sugerencia) {
+    if (guardandoRef.current) return;
+    const actual = productos.find((p) => p.id === producto.id);
+    const estado = resultados[producto.id] ?? RESULTADO_INICIAL;
+    if (!actual?.disponibilidad.puede_iniciar) {
+      mostrarMensaje("No se puede iniciar una nueva gestión para este producto.", "error");
       return;
     }
-    const estado =
-      resultados[producto.id] ?? RESULTADO_INICIAL;
     if (estado.resultado === "no_ofrecido") {
-      mostrarMensaje(
-        "Seleccioná el resultado del ofrecimiento antes de guardar.",
-        "error"
-      );
+      mostrarMensaje("Seleccioná el resultado del ofrecimiento antes de guardar.", "error");
       return;
     }
+    if (actual.requiere_validacion_crediticia &&
+        (estado.resultado === "venta" || estado.resultado === "generar_link")) {
+      mostrarMensaje("La contratación requiere un circuito de validación crediticia aún no habilitado.", "error");
+      return;
+    }
+    if (estado.resultado === "venta" && actual.requiere_validacion) {
+      mostrarMensaje("Este producto requiere verificación de identidad VU.", "error");
+      return;
+    }
+    if (estado.resultado === "generar_link" && !actual.requiere_validacion) {
+      mostrarMensaje("Este producto no requiere VU.", "error");
+      return;
+    }
+
+    guardandoRef.current = true;
+    let reservaRegistrada = false;
     try {
       setGuardandoProductoId(producto.id);
       setMensaje("");
       setTipoMensaje("");
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (!user) {
-        throw new Error(
-          "No se pudo identificar al usuario autenticado."
-        );
-      }
-      const ahora = new Date().toISOString();
-      if (producto.requiere_validacion && estado.resultado === "generar_link") {
-        let leadProductoId = operacionesVU[producto.id]?.leadProductoId;
-        if (!leadProductoId) {
-          const { data: pendiente, error: buscarError } = await supabase
-            .from("lead_producto")
-            .select("id")
-            .eq("cliente_id", clienteId)
-            .eq("producto_id", producto.id)
-            .eq("estado", "pendiente_datos")
-            .order("created_at", { ascending: false })
-            .limit(1)
-            .maybeSingle();
-          if (buscarError) throw buscarError;
-          leadProductoId = pendiente?.id;
-        }
-        if (!leadProductoId) {
-          const { data: creado, error: crearError } = await supabase
-            .from("lead_producto")
-            .insert({
-              cliente_id: clienteId,
-              producto_id: producto.id,
-              sugerencia_id: sugerencia?.id ?? null,
-              estado: "pendiente_datos",
-              datos_alta: {},
-              created_by: user.id,
-              updated_by: user.id,
-              updated_at: ahora,
-            })
-            .select("id")
-            .single();
-          if (crearError || !creado) throw crearError || new Error("No se pudo crear la operación.");
-          leadProductoId = creado.id;
-        }
-        setOperacionesVU(prev => ({ ...prev, [producto.id]: { leadProductoId: leadProductoId!, verificacion: prev[producto.id]?.verificacion ?? null } }));
-        const verificacion = await pedirVU(producto.id, leadProductoId, "POST");
-        // Registrar interés, nunca venta antes de la verificación y el alta.
-        const { error: errorOferta } = await supabase.from("ofrecimientos_productos").upsert({
-          cliente_id: clienteId,
-          producto_id: producto.id,
-          sugerencia_id: sugerencia?.id ?? null,
-          resultado: "interesado",
-          observacion: estado.observacion.trim() || null,
-          vigente: true,
-          created_by: user.id,
-          updated_by: user.id,
-          updated_at: ahora,
-        }, { onConflict: "cliente_id,producto_id" });
-        if (errorOferta) throw errorOferta;
-        if (sugerencia) {
-          const { error: errorSugerencia } = await supabase.from("clientes_productos_sugeridos")
-            .update({ estado: "interesado", updated_at: ahora }).eq("id", sugerencia.id);
-          if (errorSugerencia) throw errorSugerencia;
-        }
-        setResultadosGuardados(prev => ({ ...prev, [producto.id]: true }));
-        mostrarMensaje(verificacion ? `Enlace VU disponible para ${producto.nombre}.` : "Operación registrada.", "success");
+      const parametros = {
+        p_cliente_id: clienteId,
+        p_producto_id: producto.id,
+        p_sugerencia_id: sugerencia?.id ?? null,
+        p_observacion: estado.observacion.trim() || null,
+      };
+      if (estado.resultado === "interesado" || estado.resultado === "no_interesado") {
+        const { data, error } = await supabase.rpc("registrar_resultado_ofrecimiento", {
+          ...parametros,
+          p_resultado: estado.resultado,
+        });
+        if (error) throw error;
+        if (data?.ok !== true) throw new Error("No se confirmó el resultado del ofrecimiento.");
+        setResultadosGuardados((prev) => ({ ...prev, [producto.id]: true }));
+        mostrarMensaje(`Resultado guardado para ${producto.nombre}.`, "success");
         return;
       }
-      if (producto.requiere_validacion && !["no_interesado", "generar_link"].includes(estado.resultado)) {
-        throw new Error("Este producto requiere generar un enlace VU antes de completar la venta.");
+
+      const { data, error } = await supabase.rpc("iniciar_operacion_comercial", parametros);
+      if (error) throw error;
+      if (data?.ok !== true || typeof data.operacion_id !== "string") {
+        throw new Error("No se confirmó la reserva de la operación.");
       }
-      const { error: ofrecimientoError } = await supabase
-        .from("ofrecimientos_productos")
-        .upsert(
-          {
-            cliente_id: clienteId,
-            producto_id: producto.id,
-            sugerencia_id: sugerencia?.id ?? null,
-            resultado: estado.resultado,
-            observacion: estado.observacion.trim() || null,
-            vigente: true,
-            created_by: user.id,
-            updated_by: user.id,
-            updated_at: ahora,
-          },
-          {
-            onConflict: "cliente_id,producto_id",
-          }
-        );
-      if (ofrecimientoError) throw ofrecimientoError;
-      if (estado.resultado === "no_interesado") {
-        await registrarEventoCliente({
-          clienteId,
-          tipoEvento: "producto_rechazado",
-          titulo: `Producto rechazado: ${producto.nombre}`,
-          descripcion:
-            estado.observacion.trim() ||
-            "El cliente indicó que no está interesado.",
-          productoId: producto.id,
-          datos: {
-            resultado: estado.resultado,
-            origen: sugerencia ? "trigger" : "catalogo",
-            sugerencia_id: sugerencia?.id ?? null,
-          },
-        });
-      }
-      if (estado.resultado === "interesado") {
-        await registrarEventoCliente({
-          clienteId,
-          tipoEvento: "producto_interesado",
-          titulo: `Interés registrado: ${producto.nombre}`,
-          descripcion:
-            estado.observacion.trim() ||
-            "El cliente manifestó interés en el producto.",
-          productoId: producto.id,
-          datos: {
-            resultado: estado.resultado,
-            origen: sugerencia ? "trigger" : "catalogo",
-            sugerencia_id: sugerencia?.id ?? null,
-          },
-        });
-      }
-      if (sugerencia) {
-        const { error: sugerenciaError } = await supabase
-          .from("clientes_productos_sugeridos")
-          .update({
-            estado:
-              estado.resultado === "venta"
-                ? "venta"
-                : estado.resultado,
-            updated_at: ahora,
-          })
-          .eq("id", sugerencia.id);
-        if (sugerenciaError) throw sugerenciaError;
-      }
-      if (estado.resultado === "venta") {
-        const { data: leadExistente, error: buscarLeadError } =
-          await supabase
-            .from("lead_producto")
-            .select("id")
-            .eq("cliente_id", clienteId)
-            .eq("producto_id", producto.id)
-            .eq("estado", "pendiente_datos")
-            .maybeSingle();
-        if (buscarLeadError) throw buscarLeadError;
-        let leadProductoId = leadExistente?.id;
-        let ventaNueva = false;
-        if (!leadProductoId) {
-          const { data: nuevoLeadProducto, error: crearLeadError } =
-            await supabase
-              .from("lead_producto")
-              .insert({
-                cliente_id: clienteId,
-                producto_id: producto.id,
-                sugerencia_id: sugerencia?.id ?? null,
-                estado: "pendiente_datos",
-                datos_alta: {},
-                created_by: user.id,
-                updated_by: user.id,
-                updated_at: ahora,
-              })
-              .select("id")
-              .single();
-          if (crearLeadError) throw crearLeadError;
-          leadProductoId = nuevoLeadProducto.id;
-          ventaNueva = true;
-        }
-        if (ventaNueva) {
-          await registrarEventoCliente({
-            clienteId,
-            tipoEvento: "venta_iniciada",
-            titulo: `Venta iniciada: ${producto.nombre}`,
-            descripcion:
-              estado.observacion.trim() ||
-              "Se inició el alta del producto.",
-            productoId: producto.id,
-            leadProductoId,
-            datos: {
-              resultado: "venta",
-              origen: sugerencia ? "trigger" : "catalogo",
-              sugerencia_id: sugerencia?.id ?? null,
-            },
-          });
-        }
-        const { error: clienteError } = await supabase
-          .from("clientes")
-          .update({
-            onboarding_etapa: "alta_producto",
-            updated_at: ahora,
-          })
-          .eq("id", clienteId);
-        if (clienteError) throw clienteError;
-        router.push(
-          `/clientes/${clienteId}/onboarding/productos/${producto.id}/alta?leadProductoId=${leadProductoId}`
-        );
-        return;
-      }
-      setResultadosGuardados((previos) => ({
-        ...previos,
-        [producto.id]: true,
-      }));
-      mostrarMensaje(
-        `Resultado guardado para ${producto.nombre}.`,
-        "success"
-      );
-      setResultados((previos) => ({
-        ...previos,
-        [producto.id]: {
-          resultado: "no_ofrecido",
-          observacion: "",
+      const leadProductoId = data.operacion_id as string;
+      reservaRegistrada = true;
+      // Actualizar inmediatamente la tarjeta aunque el proveedor VU falle:
+      // la reserva ya se confirmó en una transacción independiente.
+      setProductos((prev) => prev.map((p) => p.id !== producto.id ? p : {
+        ...p,
+        requiere_validacion: data.requiere_validacion === true,
+        disponibilidad: {
+          ...p.disponibilidad, puede_iniciar: false, puede_continuar: true,
+          operacion_pendiente_id: leadProductoId,
+          reservas_pendientes: 1,
+          // La disponibilidad numérica se vuelve a consultar al regresar.
+          // No deducir el nuevo total de una respuesta potencialmente antigua.
+          cupos_disponibles: null,
+          motivo: "continuar_alta",
         },
       }));
+      if (data.requiere_validacion === true) {
+        setOperacionesVU((prev) => ({
+          ...prev, [producto.id]: { leadProductoId, verificacion: null },
+        }));
+        const verificacion = await pedirVU(producto.id, leadProductoId, "POST");
+        mostrarMensaje(verificacion
+          ? `Enlace VU disponible para ${producto.nombre}.`
+          : "Reserva registrada. Consultá el estado de VU.", "success");
+        return;
+      }
+      router.push(`/clientes/${clienteId}/onboarding/productos/${producto.id}/alta?leadProductoId=${encodeURIComponent(leadProductoId)}`);
     } catch (error: any) {
-      console.error(error);
-      mostrarMensaje(
-        error.message ||
-        "No fue posible guardar el resultado.",
-        "error"
-      );
+      console.error("Error en la gestión comercial:", error);
+      const detalle = error?.message || "No fue posible guardar el resultado.";
+      mostrarMensaje(reservaRegistrada
+        ? `La reserva quedó registrada. No se pudo continuar: ${detalle}`
+        : detalle, "error");
     } finally {
+      guardandoRef.current = false;
       setGuardandoProductoId(null);
     }
   }
-  async function finalizarSinVenta() {
+  async function generarVUExistente(productoId: string) {
+    if (guardandoRef.current) return;
+    const producto = productos.find((p) => p.id === productoId);
+    const id = producto?.disponibilidad.operacion_pendiente_id;
+    if (!producto?.disponibilidad.puede_continuar || !producto.requiere_validacion ||
+        producto.requiere_validacion_crediticia || !id) return;
+    guardandoRef.current = true;
+    setConsultandoVU(productoId);
     try {
-      setGuardandoProductoId("finalizar");
-      const { error } = await supabase
-        .from("clientes")
-        .update({
-          onboarding_etapa: "completado",
-          onboarding_completado: true,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", clienteId);
-      if (error) throw error;
-      router.push(`/clientes/${clienteId}`);
+      await pedirVU(productoId, id, "POST");
     } catch (error: any) {
-      console.error(error);
-      mostrarMensaje(
-        error.message ||
-        "No fue posible finalizar el onboarding.",
-        "error"
-      );
+      setErroresVU((prev) => ({ ...prev, [productoId]: error?.message || "No se pudo generar el enlace VU." }));
     } finally {
-      setGuardandoProductoId(null);
+      guardandoRef.current = false;
+      setConsultandoVU(null);
     }
   }
   if (loading) {
@@ -618,6 +432,16 @@ export default function OnboardingProductosPage() {
           <div style={styles.loading}>
             Cargando productos...
           </div>
+        </div>
+      </main>
+    );
+  }
+  if (!cliente) {
+    return (
+      <main style={styles.page}>
+        <div style={styles.container}>
+          <div style={styles.errorBox}><AlertCircle size={19} />{mensaje || "No se pudo cargar la gestión comercial."}</div>
+          <button type="button" style={styles.backButton} onClick={() => router.push("/clientes")}>Volver a clientes</button>
         </div>
       </main>
     );
@@ -707,9 +531,11 @@ export default function OnboardingProductosPage() {
                   consultandoVU={consultandoVU === producto.id}
                   errorVU={erroresVU[producto.id]}
                   onActualizarVU={() => actualizarVU(producto.id)}
+                  onGenerarVU={() => generarVUExistente(producto.id)}
+                  bloqueado={guardandoProductoId !== null || consultandoVU !== null}
                   onContinuarAlta={(leadId) => router.push(`/clientes/${clienteId}/onboarding/productos/${producto.id}/alta?leadProductoId=${leadId}`)}
                   cantidadContratada={
-                    cantidadesContratadas[producto.id] ?? 0
+                    producto.disponibilidad.contrataciones_completadas
                   }
                   guardando={
                     guardandoProductoId === producto.id
@@ -760,9 +586,11 @@ export default function OnboardingProductosPage() {
                   consultandoVU={consultandoVU === producto.id}
                   errorVU={erroresVU[producto.id]}
                   onActualizarVU={() => actualizarVU(producto.id)}
+                  onGenerarVU={() => generarVUExistente(producto.id)}
+                  bloqueado={guardandoProductoId !== null || consultandoVU !== null}
                   onContinuarAlta={(leadId) => router.push(`/clientes/${clienteId}/onboarding/productos/${producto.id}/alta?leadProductoId=${leadId}`)}
                   cantidadContratada={
-                    cantidadesContratadas[producto.id] ?? 0
+                    producto.disponibilidad.contrataciones_completadas
                   }
                   estado={
                     resultados[producto.id] ??
@@ -789,7 +617,7 @@ export default function OnboardingProductosPage() {
           <button
             type="button"
             style={styles.finishButton}
-            disabled={guardandoProductoId !== null}
+            disabled={guardandoProductoId !== null || consultandoVU !== null}
             onClick={() => router.push(`/clientes/${clienteId}`)}
           >
             Ver al cliente
@@ -797,7 +625,7 @@ export default function OnboardingProductosPage() {
           <button
             type="button"
             style={styles.finishButton}
-            disabled={guardandoProductoId !== null}
+            disabled={guardandoProductoId !== null || consultandoVU !== null}
             onClick={() => router.push("/clientes/nuevo")}
           >
             Finalizar gestión sin nuevas ventas
@@ -831,6 +659,8 @@ function ProductCard({
   consultandoVU,
   errorVU,
   onActualizarVU,
+  onGenerarVU,
+  bloqueado,
   onContinuarAlta,
   estado,
   guardando,
@@ -841,11 +671,13 @@ function ProductCard({
   producto: Producto;
   sugerencia?: Sugerencia;
   recomendado?: boolean;
-  cantidadContratada: number;
+  cantidadContratada: number | null;
   operacionVU?: OperacionVU;
   consultandoVU: boolean;
   errorVU?: string;
   onActualizarVU: () => void;
+  onGenerarVU: () => void;
+  bloqueado: boolean;
   onContinuarAlta: (leadId: string) => void;
   estado: ResultadoEstado;
   guardando: boolean;
@@ -860,7 +692,14 @@ function ProductCard({
       ?.map((motivo) => motivo.pregunta?.pregunta)
       .filter(Boolean) ?? [];
   const fotoUrl = obtenerUrlFoto(producto.foto_path);
-  const yaContratado = cantidadContratada > 0;
+  const yaContratado = cantidadContratada !== null && cantidadContratada > 0;
+  const d = producto.disponibilidad;
+  const mensajesDisponibilidad: Record<string, string> = {
+    maximo_alcanzado: "Máximo de contrataciones alcanzado.",
+    producto_no_habilitado: "No habilitado para iniciar nuevas operaciones.",
+    reserva_no_gestionable: "Existe una reserva que no podés gestionar.",
+    solo_lectura: "Disponible solo para consulta.",
+  };
   return (
     <article
       style={{
@@ -933,6 +772,27 @@ function ProductCard({
           ))}
         </div>
       )}
+      {(d.cupos_disponibles !== null || d.puede_continuar) && (
+        <p style={styles.sectionDescription}>
+          {d.cupos_disponibles !== null && <>Cupos disponibles: <strong>{d.cupos_disponibles}</strong></>}
+          {d.puede_continuar && (d.cupos_disponibles !== null ? " · Cupo reservado" : "Cupo reservado")}
+        </p>
+      )}
+      {producto.requiere_validacion_crediticia && (
+        <div style={styles.reasonBox}>
+          La contratación requiere validación crediticia. Por ahora solo se puede registrar interés o rechazo.
+        </div>
+      )}
+      {d.puede_continuar && d.operacion_pendiente_id ? (
+        !producto.requiere_validacion && !producto.requiere_validacion_crediticia ? (
+          <button type="button" style={styles.saveButton} disabled={bloqueado}
+            onClick={() => onContinuarAlta(d.operacion_pendiente_id!)}>
+            Continuar alta pendiente
+          </button>
+        ) : null
+      ) : !d.puede_iniciar ? (
+        <div style={styles.reasonBox}>{mensajesDisponibilidad[d.motivo] ?? "No se puede iniciar una nueva operación."}</div>
+      ) : (
       <div style={styles.formArea}>
         <label style={styles.field}>
           <span style={styles.label}>
@@ -947,7 +807,7 @@ function ProductCard({
                   .value as ResultadoOfrecimiento,
               })
             }
-            disabled={guardando}
+            disabled={bloqueado}
           >
             <option value="no_ofrecido">
               Seleccioná un resultado
@@ -955,13 +815,11 @@ function ProductCard({
             <option value="no_interesado">
               No interesado
             </option>
-            {producto.requiere_validacion ? (
-              <option value="generar_link">Generar link de verificación</option>
-            ) : (
-              <>
-                <option value="interesado">Interesado</option>
-                <option value="venta">Venta</option>
-              </>
+            <option value="interesado">Interesado</option>
+            {!producto.requiere_validacion_crediticia && (
+              producto.requiere_validacion
+                ? <option value="generar_link">Generar link de verificación</option>
+                : <option value="venta">Venta</option>
             )}
           </select>
         </label>
@@ -977,8 +835,9 @@ function ProductCard({
                 observacion: event.target.value,
               })
             }
+            maxLength={2000}
             placeholder="Detalle opcional de la conversación"
-            disabled={guardando}
+            disabled={bloqueado}
           />
         </label>
         <button
@@ -992,7 +851,7 @@ function ProductCard({
               ? styles.disabledButton
               : {}),
           }}
-          disabled={guardando}
+          disabled={bloqueado || guardado || estado.resultado === "no_ofrecido"}
           onClick={onSave}
         >
           {guardando
@@ -1004,7 +863,8 @@ function ProductCard({
                 : "Guardar resultado"}
         </button>
       </div>
-        {producto.requiere_validacion && operacionVU && (
+      )}
+        {producto.requiere_validacion && d.puede_continuar && operacionVU && (
           <div style={styles.vuPanel}>
             <div style={styles.vuHeader}>
               <strong style={styles.vuTitle}>Verificación de identidad VU</strong>
@@ -1067,18 +927,25 @@ function ProductCard({
               </>
             )}
             <div style={styles.vuFooter}>
+              {!operacionVU.verificacion?.link_url && !producto.requiere_validacion_crediticia && (
+                <button type="button" style={{ ...styles.saveButton, ...styles.vuPrimaryButton }}
+                  disabled={bloqueado} onClick={onGenerarVU}>
+                  Generar o recuperar enlace VU
+                </button>
+              )}
               <button
                 type="button"
                 style={{ ...styles.saveButton, ...styles.vuPrimaryButton }}
-                disabled={consultandoVU || guardando}
+                disabled={bloqueado}
                 onClick={onActualizarVU}
               >
                 {consultandoVU ? "Consultando VU..." : "Actualizar estado"}
               </button>
-              {operacionVU.verificacion?.status === "success" && (
+              {operacionVU.verificacion?.status === "success" && !producto.requiere_validacion_crediticia && (
                 <button
                   type="button"
                   style={{ ...styles.saveButton, ...styles.vuPrimaryButton, background: "#16a34a" }}
+                  disabled={bloqueado}
                   onClick={() => onContinuarAlta(operacionVU.leadProductoId)}
                 >
                   Continuar alta

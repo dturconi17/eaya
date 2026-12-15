@@ -1,7 +1,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 
-import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { requireActiveUser } from "@/lib/auth/requireActiveUser";
 
 import {
   obtenerLeadParaEditar,
@@ -35,33 +35,25 @@ function responder(
 async function obtenerUsuario(
   request: NextRequest
 ) {
-  const authorization =
-    request.headers.get("authorization");
+  const auth = await requireActiveUser(request);
 
-  const match = authorization?.match(
-    /^Bearer\s+(\S+)$/i
-  );
-
-  if (!match) {
+  if (!auth.ok) {
     throw new ErrorEdicionLead(
-      "Usuario no autenticado",
-      401
+      auth.error ?? "No autorizado",
+      auth.status ?? 403
     );
   }
 
-  const token = match[1];
-
-  const { data, error } =
-    await supabaseAdmin.auth.getUser(token);
-
-  if (error || !data.user) {
+  if (!auth.userId) {
     throw new ErrorEdicionLead(
-      "Sesión inválida o vencida",
-      401
+      "No se pudo identificar al usuario",
+      500
     );
   }
 
-  return data.user;
+  return {
+    id: auth.userId,
+  };
 }
 
 // ======================================================

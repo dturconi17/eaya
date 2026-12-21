@@ -47,6 +47,7 @@ type Producto = {
   nombre: string;
   descripcion: string | null;
   activo: boolean;
+  requiere_validacion_crediticia: boolean;
 };
 
 type LeadProducto = {
@@ -189,7 +190,7 @@ export default function AltaProductoPage() {
 
     const productoRes = await supabase
       .from("productos")
-      .select("id, nombre, descripcion, activo")
+      .select("id, nombre, descripcion, activo, requiere_validacion_crediticia")
       .eq("id", productoId)
       .single();
 
@@ -313,6 +314,9 @@ export default function AltaProductoPage() {
 
   const finalizarAlta = useCallback(
     async (datosAlta: Record<string, any>) => {
+      if (producto?.requiere_validacion_crediticia !== false) {
+        throw new Error("Contratación bloqueada durante Sandbox.");
+      }
       if (!user?.id || !clienteId || !productoId || !leadProducto?.id) {
         throw new Error(
           "No fue posible identificar el usuario, cliente, producto o alta."
@@ -371,12 +375,13 @@ export default function AltaProductoPage() {
 
       router.replace(`/clientes/${clienteId}/onboarding/productos`);
     },
-    [user?.id, clienteId, productoId, leadProducto, router]
+    [user?.id, clienteId, productoId, leadProducto, producto, router]
   );
 
   useEffect(() => {
     if (
       loading ||
+      producto?.requiere_validacion_crediticia !== false ||
       !leadProducto ||
       campos.length > 0 ||
       altaAutomaticaEjecutada.current
@@ -429,6 +434,7 @@ export default function AltaProductoPage() {
     confirmarSinCampos();
   }, [
     loading,
+    producto,
     leadProducto,
     campos.length,
     finalizarAlta,
@@ -884,7 +890,13 @@ export default function AltaProductoPage() {
           </div>
         )}
 
-        {campos.length === 0 ? (
+        {producto?.requiere_validacion_crediticia !== false ? (
+          <section style={styles.centerCard}>
+            <AlertCircle size={34} />
+            <strong>Contratación bloqueada durante Sandbox</strong>
+            <span>Volvé a productos para revisar la validación crediticia.</span>
+          </section>
+        ) : campos.length === 0 ? (
           <section style={styles.centerCard}>
             <PackageCheck size={34} />
             <strong>Confirmando el alta del producto...</strong>
@@ -1419,4 +1431,3 @@ const styles: Record<string, React.CSSProperties> = {
     fontWeight: 800,
   },
 };
-

@@ -69,6 +69,8 @@ type Producto = {
     maximo_por_cliente: number;
     maximo_beneficiarios: number;
     usa_pasarela_eaya: boolean;
+    requiere_validacion: boolean;
+    requiere_validacion_crediticia: boolean;
 
     tipo_comision: TipoComision;
     monto_comision_one_shot: number | null;
@@ -156,6 +158,8 @@ type ProductoFormData = {
     maximo_por_cliente: string;
     maximo_beneficiarios: string;
     usa_pasarela_eaya: boolean;
+    requiere_validacion: boolean;
+    requiere_validacion_crediticia: boolean;
 
     tipo_comision: TipoComision;
     monto_comision_one_shot: string;
@@ -197,6 +201,8 @@ const FORMULARIO_INICIAL: ProductoFormData = {
     maximo_por_cliente: "1",
     maximo_beneficiarios: "0",
     usa_pasarela_eaya: false,
+    requiere_validacion: false,
+    requiere_validacion_crediticia: false,
 
     tipo_comision: "one_shot",
     monto_comision_one_shot: "",
@@ -433,7 +439,7 @@ function valorCambio(
         return `${cantidad} beneficiario${cantidad === 1 ? "" : "s"
             }`;
     }
-    if (campo === "usa_pasarela_eaya") {
+    if (campo === "usa_pasarela_eaya" || campo === "requiere_validacion" || campo === "requiere_validacion_crediticia") {
         return valor ? "Sí" : "No";
     }
     return String(valor);
@@ -768,6 +774,8 @@ export default function ProductosPage() {
 
             usa_pasarela_eaya:
                 producto.usa_pasarela_eaya ?? false,
+            requiere_validacion: producto.requiere_validacion,
+            requiere_validacion_crediticia: producto.requiere_validacion_crediticia,
 
             precio: producto.precio === null ? "" : String(producto.precio),
             precio_1_nombre: producto.precio_1_nombre ?? (producto.precio !== null ? "Precio del producto" : ""),
@@ -1301,6 +1309,8 @@ export default function ProductosPage() {
 
                 maximo_por_cliente: maximoPorCliente,
                 usa_pasarela_eaya: formulario.usa_pasarela_eaya,
+                requiere_validacion: formulario.requiere_validacion,
+                requiere_validacion_crediticia: formulario.requiere_validacion_crediticia,
 
                 activo: formulario.fecha_fin
                     ? false
@@ -1667,6 +1677,14 @@ export default function ProductosPage() {
             {
                 key: "maximo_beneficiarios",
                 label: "Máximo de beneficiarios",
+            },
+            {
+                key: "requiere_validacion",
+                label: "Validación de identidad (VU)",
+            },
+            {
+                key: "requiere_validacion_crediticia",
+                label: "Validación crediticia (Veraz)",
             },
             {
                 key: "usa_pasarela_eaya",
@@ -2222,6 +2240,8 @@ export default function ProductosPage() {
                                                             <strong style={{ display: "block", marginBottom: 7, color: "#0f172a" }}>Restricciones</strong>
                                                             <div>Máximo por cliente: {producto.maximo_por_cliente}</div>
                                                             <div style={{ marginTop: 5 }}>{producto.maximo_beneficiarios === 0 ? "No admite beneficiarios" : `Hasta ${producto.maximo_beneficiarios} beneficiario${producto.maximo_beneficiarios === 1 ? "" : "s"}`}</div>
+                                                            <div style={{ marginTop: 5 }}>Validación de identidad (VU): {producto.requiere_validacion ? "Sí" : "No"}</div>
+                                                            <div style={{ marginTop: 5 }}>Validación crediticia (Veraz): {producto.requiere_validacion_crediticia ? "Sí" : "No"}</div>
                                                         </div>
                                                         <div>
                                                             <strong style={{ display: "block", marginBottom: 7, color: "#0f172a" }}>Pasarela de pago</strong>
@@ -2690,6 +2710,37 @@ export default function ProductosPage() {
                                         el titular puede adherir a su cuenta. Ingresá 0 si
                                         el producto no permite beneficiarios.
                                     </span>
+                                </div>
+                                <div style={styles.fullField}>
+                                    <div style={styles.sectionDivider}>Validaciones requeridas</div>
+                                </div>
+                                <div style={styles.fullField}>
+                                    <label style={formulario.requiere_validacion ? styles.checkboxCardActive : styles.checkboxCard}>
+                                        <input
+                                            type="checkbox"
+                                            checked={formulario.requiere_validacion}
+                                            onChange={(evento) => actualizarCampo("requiere_validacion", evento.target.checked)}
+                                            disabled={guardando}
+                                        />
+                                        <div>
+                                            <strong>Requiere validación de identidad (VU)</strong>
+                                            <span style={styles.checkboxDescription}>Verificación de identidad del cliente durante la operación comercial.</span>
+                                        </div>
+                                    </label>
+                                </div>
+                                <div style={styles.fullField}>
+                                    <label style={formulario.requiere_validacion_crediticia ? styles.checkboxCardActive : styles.checkboxCard}>
+                                        <input
+                                            type="checkbox"
+                                            checked={formulario.requiere_validacion_crediticia}
+                                            onChange={(evento) => actualizarCampo("requiere_validacion_crediticia", evento.target.checked)}
+                                            disabled={guardando}
+                                        />
+                                        <div>
+                                            <strong>Requiere validación crediticia (Veraz)</strong>
+                                            <span style={styles.checkboxDescription}>Configura el requisito de evaluación crediticia mediante Equifax.</span>
+                                        </div>
+                                    </label>
                                 </div>
                             </div>
                             <div style={{ ...styles.formGrid, display: solapaProducto === "pagos" ? "grid" : "none" }}>

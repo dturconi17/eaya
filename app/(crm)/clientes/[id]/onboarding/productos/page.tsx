@@ -12,6 +12,7 @@ import {
   User,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
+import ValidacionCrediticia from "@/components/equifax/ValidacionCrediticia";
 import { registrarEventoCliente } from "@/lib/cliente-eventos";
 type Cliente = {
   id: string;
@@ -26,6 +27,7 @@ type Producto = {
   foto_path: string | null;
   activo: boolean;
   requiere_validacion: boolean;
+  requiere_validacion_crediticia: boolean;
 };
 type Motivo = {
   id: string;
@@ -84,6 +86,8 @@ export default function OnboardingProductosPage() {
   const [cantidadesContratadas, setCantidadesContratadas] =
     useState<Record<string, number>>({});
   const [operacionesVU, setOperacionesVU] = useState<Record<string, OperacionVU>>({});
+  const [puedeVerCredito, setPuedeVerCredito] = useState(false);
+  const [operacionesCredito, setOperacionesCredito] = useState<Record<string, string>>({});
   const [consultandoVU, setConsultandoVU] = useState<string | null>(null);
   const [erroresVU, setErroresVU] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
@@ -138,10 +142,11 @@ export default function OnboardingProductosPage() {
       }
       const { data: perfil, error: perfilError } = await supabase
         .from("profiles")
-        .select("punto_venta_id")
+        .select("punto_venta_id, role, activo")
         .eq("id", authData.user.id)
         .single();
       if (perfilError) throw perfilError;
+      setPuedeVerCredito(perfil?.activo === true && ["admin", "supervisor", "vendedor", "gerente"].includes(String(perfil.role).trim().toLowerCase()));
       if (!perfil?.punto_venta_id) {
         throw new Error("Tu usuario no tiene un punto de venta asignado. Contactá al administrador.");
       }
@@ -177,7 +182,7 @@ export default function OnboardingProductosPage() {
 
       const productosRes = await supabase
         .from("productos")
-        .select("id, nombre, descripcion, foto_path, activo, requiere_validacion")
+        .select("id, nombre, descripcion, foto_path, activo, requiere_validacion, requiere_validacion_crediticia")
         .eq("activo", true)
         .order("nombre", { ascending: true });
       if (productosRes.error) {
@@ -252,9 +257,14 @@ export default function OnboardingProductosPage() {
         .eq("estado", "pendiente_datos")
         .order("created_at", { ascending: false });
       if (errorPendientes) throw errorPendientes;
+      const credito: Record<string, string> = {};
+      for (const op of pendientes ?? []) {
+        if (!credito[op.producto_id] && productosCargados.find(p => p.id === op.producto_id)?.requiere_validacion_crediticia === true) credito[op.producto_id] = op.id;
+      }
+      setOperacionesCredito(credito);
       const porProducto: Record<string, OperacionVU> = {};
       for (const op of pendientes ?? []) {
-        if (!porProducto[op.producto_id] && productosCargados.find(p => p.id === op.producto_id)?.requiere_validacion) {
+        if (!porProducto[op.producto_id] && productosCargados.find(p => p.id === op.producto_id && p.requiere_validacion_crediticia === false)?.requiere_validacion) {
           porProducto[op.producto_id] = { leadProductoId: op.id, verificacion: null };
         }
       }
@@ -375,6 +385,9 @@ export default function OnboardingProductosPage() {
         );
       }
       const ahora = new Date().toISOString();
+      if (producto.requiere_validacion_crediticia !== false && !["interesado", "no_interesado"].includes(estado.resultado)) {
+        throw new Error("La contratación crediticia está bloqueada durante Sandbox.");
+      }
       if (producto.requiere_validacion && estado.resultado === "generar_link") {
         let leadProductoId = operacionesVU[producto.id]?.leadProductoId;
         if (!leadProductoId) {
@@ -432,7 +445,7 @@ export default function OnboardingProductosPage() {
         mostrarMensaje(verificacion ? `Enlace VU disponible para ${producto.nombre}.` : "Operación registrada.", "success");
         return;
       }
-      if (producto.requiere_validacion && !["no_interesado", "generar_link"].includes(estado.resultado)) {
+      if (producto.requiere_validacion_crediticia === false && producto.requiere_validacion && !["no_interesado", "generar_link"].includes(estado.resultado)) {
         throw new Error("Este producto requiere generar un enlace VU antes de completar la venta.");
       }
       const { error: ofrecimientoError } = await supabase
@@ -704,6 +717,7 @@ export default function OnboardingProductosPage() {
                     RESULTADO_INICIAL
                   }
                   operacionVU={operacionesVU[producto.id]}
+                  operacionCredito={puedeVerCredito ? operacionesCredito[producto.id] : undefined}
                   consultandoVU={consultandoVU === producto.id}
                   errorVU={erroresVU[producto.id]}
                   onActualizarVU={() => actualizarVU(producto.id)}
@@ -757,6 +771,7 @@ export default function OnboardingProductosPage() {
                   key={producto.id}
                   producto={producto}
                   operacionVU={operacionesVU[producto.id]}
+                  operacionCredito={puedeVerCredito ? operacionesCredito[producto.id] : undefined}
                   consultandoVU={consultandoVU === producto.id}
                   errorVU={erroresVU[producto.id]}
                   onActualizarVU={() => actualizarVU(producto.id)}
@@ -828,6 +843,7 @@ function ProductCard({
   recomendado = false,
   cantidadContratada,
   operacionVU,
+  operacionCredito,
   consultandoVU,
   errorVU,
   onActualizarVU,
@@ -843,6 +859,7 @@ function ProductCard({
   recomendado?: boolean;
   cantidadContratada: number;
   operacionVU?: OperacionVU;
+  operacionCredito?: string;
   consultandoVU: boolean;
   errorVU?: string;
   onActualizarVU: () => void;
@@ -955,7 +972,9 @@ function ProductCard({
             <option value="no_interesado">
               No interesado
             </option>
-            {producto.requiere_validacion ? (
+            {producto.requiere_validacion_crediticia !== false ? (
+              <option value="interesado">Interesado</option>
+            ) : producto.requiere_validacion ? (
               <option value="generar_link">Generar link de verificación</option>
             ) : (
               <>
@@ -1004,7 +1023,17 @@ function ProductCard({
                 : "Guardar resultado"}
         </button>
       </div>
-        {producto.requiere_validacion && operacionVU && (
+        {producto.requiere_validacion_crediticia !== false && (
+          operacionCredito ? (
+            <ValidacionCrediticia leadProductoId={operacionCredito} />
+          ) : (
+            <div style={styles.vuPanel}>
+              <strong>Validación crediticia requerida</strong>
+              <p>Contratación bloqueada durante Sandbox.</p>
+            </div>
+          )
+        )}
+        {producto.requiere_validacion_crediticia === false && producto.requiere_validacion && operacionVU && (
           <div style={styles.vuPanel}>
             <div style={styles.vuHeader}>
               <strong style={styles.vuTitle}>Verificación de identidad VU</strong>

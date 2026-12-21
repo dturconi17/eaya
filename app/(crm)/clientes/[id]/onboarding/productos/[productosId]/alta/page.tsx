@@ -6,7 +6,6 @@ import {
   useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
 } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
@@ -107,7 +106,7 @@ function tieneValor(valor: any, tipo: TipoCampo) {
   }
 
   if (tipo === "archivo") {
-    return Boolean(valor?.path || valor?.url || valor?.nombre);
+    return typeof valor?.path === "string" && valor.path.length > 0 && valor.bucket === STORAGE_BUCKET;
   }
 
   if (tipo === "domicilio") {
@@ -126,6 +125,7 @@ export default function AltaProductoPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { user, loading: userLoading } = useUser();
+  const usuarioId = user?.id;
 
   const clienteId = useMemo(() => {
     const valor = params?.id;
@@ -151,7 +151,6 @@ export default function AltaProductoPage() {
   const [subiendoCampoId, setSubiendoCampoId] = useState<string | null>(null);
   const [mensaje, setMensaje] = useState("");
   const [tipoMensaje, setTipoMensaje] = useState<MensajeTipo>("");
-  const altaAutomaticaEjecutada = useRef(false);
 
   const mostrarMensaje = useCallback(
     (texto: string, tipo: Exclude<MensajeTipo, "">) => {
@@ -196,20 +195,30 @@ export default function AltaProductoPage() {
 
     if (productoRes.error) throw productoRes.error;
 
-    let consultaLead = supabase
+    // No confiar en el ID recibido por URL. La RPC identifica la reserva
+    // que el usuario está autorizado a gestionar.
+    const { data: disponibilidad, error: disponibilidadError } =
+      await supabase.rpc("consultar_disponibilidad_comercial", {
+        p_cliente_id: clienteId,
+      });
+    if (disponibilidadError) throw disponibilidadError;
+    const reserva = (disponibilidad ?? []).find((item: {
+      producto_id: string;
+      puede_continuar: boolean;
+      operacion_pendiente_id: string | null;
+    }) => item.producto_id === productoId && item.puede_continuar);
+    if (!reserva?.operacion_pendiente_id ||
+        (leadProductoIdParametro && leadProductoIdParametro !== reserva.operacion_pendiente_id)) {
+      throw new Error("No se encontró una reserva pendiente que puedas gestionar.");
+    }
+    const leadRes = await supabase
       .from("lead_producto")
-      .select(
-        "id, cliente_id, producto_id, sugerencia_id, estado, datos_alta"
-      )
+      .select("id, cliente_id, producto_id, sugerencia_id, estado, datos_alta")
       .eq("cliente_id", clienteId)
       .eq("producto_id", productoId)
-      .eq("estado", "pendiente_datos");
-
-    if (leadProductoIdParametro) {
-      consultaLead = consultaLead.eq("id", leadProductoIdParametro);
-    }
-
-    const leadRes = await consultaLead.maybeSingle();
+      .eq("id", reserva.operacion_pendiente_id)
+      .eq("estado", "pendiente_datos")
+      .maybeSingle();
 
     if (leadRes.error) throw leadRes.error;
 
@@ -286,7 +295,7 @@ export default function AltaProductoPage() {
   useEffect(() => {
     if (userLoading) return;
 
-    if (!user) {
+    if (!usuarioId) {
       setLoading(false);
       return;
     }
@@ -294,6 +303,12 @@ export default function AltaProductoPage() {
     async function iniciar() {
       try {
         setLoading(true);
+        setCliente(null);
+        setProducto(null);
+        setLeadProducto(null);
+        setCampos([]);
+        setOpciones([]);
+        setRespuestas({});
         setMensaje("");
         setTipoMensaje("");
         await cargarPantalla();
@@ -310,7 +325,7 @@ export default function AltaProductoPage() {
     }
 
     iniciar();
-  }, [userLoading, user, cargarPantalla, mostrarMensaje]);
+  }, [userLoading, usuarioId, cargarPantalla, mostrarMensaje]);
 
   const finalizarAlta = useCallback(
     async (datosAlta: Record<string, any>) => {
@@ -323,123 +338,19 @@ export default function AltaProductoPage() {
         );
       }
 
-      const ahora = new Date().toISOString();
-
-      const { error: leadError } = await supabase
-        .from("lead_producto")
-        .update({
-          datos_alta: datosAlta,
-          estado: "completado",
-          updated_by: user.id,
-          updated_at: ahora,
-        })
-        .eq("id", leadProducto.id)
-        .eq("estado", "pendiente_datos");
-
-      if (leadError) throw leadError;
-
-      const { error: ofrecimientoError } = await supabase
-        .from("ofrecimientos_productos")
-        .update({
-          resultado: "venta",
-          updated_by: user.id,
-          updated_at: ahora,
-        })
-        .eq("cliente_id", clienteId)
-        .eq("producto_id", productoId)
-        .eq("vigente", true);
-
-      if (ofrecimientoError) throw ofrecimientoError;
-
-      if (leadProducto.sugerencia_id) {
-        const { error: sugerenciaError } = await supabase
-          .from("clientes_productos_sugeridos")
-          .update({
-            estado: "venta",
-            updated_at: ahora,
-          })
-          .eq("id", leadProducto.sugerencia_id);
-
-        if (sugerenciaError) throw sugerenciaError;
+      const { data, error } = await supabase.rpc("finalizar_operacion_comercial", {
+        p_operacion_id: leadProducto.id,
+        p_datos_alta: datosAlta,
+      });
+      if (error) throw error;
+      if (data?.ok !== true || data.estado !== "completado") {
+        throw new Error("No se pudo confirmar el alta de la operación.");
       }
-
-      const { error: clienteError } = await supabase
-        .from("clientes")
-        .update({
-          onboarding_etapa: "productos",
-          updated_at: ahora,
-        })
-        .eq("id", clienteId);
-
-      if (clienteError) throw clienteError;
 
       router.replace(`/clientes/${clienteId}/onboarding/productos`);
     },
-    [user?.id, clienteId, productoId, leadProducto, producto, router]
+    [user?.id, clienteId, productoId, leadProducto, producto?.requiere_validacion_crediticia, router]
   );
-
-  useEffect(() => {
-    if (
-      loading ||
-      producto?.requiere_validacion_crediticia !== false ||
-      !leadProducto ||
-      campos.length > 0 ||
-      altaAutomaticaEjecutada.current
-    ) {
-      return;
-    }
-
-    altaAutomaticaEjecutada.current = true;
-
-    async function confirmarSinCampos() {
-      try {
-        setGuardando(true);
-        try {
-          if (!leadProducto) {
-            throw new Error(
-              "No se encontró la información del producto en proceso de alta."
-            );
-          }
-
-          setGuardando(true);
-
-          await finalizarAlta(
-            leadProducto.datos_alta ?? {}
-          );
-        } catch (error: any) {
-          console.error(
-            "Error confirmando alta automática:",
-            error
-          );
-
-          mostrarMensaje(
-            error.message ||
-            "No fue posible confirmar el alta automática.",
-            "error"
-          );
-        }
-      } catch (error: any) {
-        console.error("Error confirmando alta automática:", error);
-        mostrarMensaje(
-          error?.message ||
-          "No fue posible confirmar automáticamente la venta.",
-          "error"
-        );
-        altaAutomaticaEjecutada.current = false;
-      } finally {
-        setGuardando(false);
-      }
-    }
-
-    confirmarSinCampos();
-  }, [
-    loading,
-    producto,
-    leadProducto,
-    campos.length,
-    finalizarAlta,
-    mostrarMensaje,
-  ]);
 
   function actualizarRespuesta(codigo: string, valor: any) {
     setRespuestas((actuales) => ({
@@ -503,6 +414,7 @@ export default function AltaProductoPage() {
 
   async function guardarAlta(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault();
+    if (guardando || subiendoCampoId || !leadProducto || producto?.requiere_validacion_crediticia !== false) return;
 
     const errorValidacion = validarCampos();
 
@@ -515,7 +427,7 @@ export default function AltaProductoPage() {
       setGuardando(true);
       setMensaje("");
       setTipoMensaje("");
-      await finalizarAlta(respuestas);
+      await finalizarAlta(campos.length === 0 ? (leadProducto.datos_alta ?? {}) : respuestas);
     } catch (error: any) {
       console.error("Error guardando alta del producto:", error);
       mostrarMensaje(
@@ -836,6 +748,20 @@ export default function AltaProductoPage() {
     );
   }
 
+  if (!cliente || !producto || !leadProducto) {
+    return (
+      <main style={styles.page}>
+        <div style={styles.container}>
+          <div style={styles.errorBox}>{mensaje || "No se encontró una operación autorizada."}</div>
+          <button type="button" style={styles.backButton}
+            onClick={() => router.push(`/clientes/${clienteId}/onboarding/productos`)}>
+            Volver a productos
+          </button>
+        </div>
+      </main>
+    );
+  }
+
   return (
     <main style={styles.page}>
       <div style={styles.container}>
@@ -890,21 +816,23 @@ export default function AltaProductoPage() {
           </div>
         )}
 
-        {producto?.requiere_validacion_crediticia !== false ? (
+        {producto.requiere_validacion_crediticia !== false ? (
           <section style={styles.centerCard}>
-            <AlertCircle size={34} />
+            <AlertCircle size={30} />
             <strong>Contratación bloqueada durante Sandbox</strong>
-            <span>Volvé a productos para revisar la validación crediticia.</span>
+            <span>La reserva permanece pendiente. Volvé a productos para revisar la validación crediticia.</span>
           </section>
         ) : campos.length === 0 ? (
-          <section style={styles.centerCard}>
-            <PackageCheck size={34} />
-            <strong>Confirmando el alta del producto...</strong>
-            <span>
-              Este producto no requiere información adicional. La venta se
-              confirmará con los datos existentes.
-            </span>
-          </section>
+          <form onSubmit={guardarAlta}>
+            <section style={styles.centerCard}>
+              <PackageCheck size={34} />
+              <strong>Confirmar el alta del producto</strong>
+              <span>Este producto no requiere datos adicionales.</span>
+              <button type="submit" style={styles.primaryButton} disabled={guardando}>
+                {guardando ? "Confirmando venta..." : "Confirmar alta y volver a productos"}
+              </button>
+            </section>
+          </form>
         ) : (
           <form onSubmit={guardarAlta}>
             <section style={styles.productCard}>

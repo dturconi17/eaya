@@ -1,30 +1,53 @@
 import { NextRequest, NextResponse } from "next/server";
-import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { requireActiveUser } from "@/lib/auth/requireActiveUser";
 import { getDashboard } from "@/lib/sql/reportes";
 
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+const HEADERS = {
+  "Cache-Control": "private, no-store",
+};
+
 export async function GET(req: NextRequest) {
-  const token = req.headers.get("Authorization")?.replace("Bearer ", "");
+  try {
+    const auth = await requireActiveUser(req);
 
-  if (!token) {
+    if (!auth.ok) {
+      return NextResponse.json(
+        { error: auth.error },
+        {
+          status: auth.status,
+          headers: HEADERS,
+        }
+      );
+    }
+
+    if (!auth.userId) {
+      return NextResponse.json(
+        { error: "No se pudo identificar al usuario" },
+        {
+          status: 500,
+          headers: HEADERS,
+        }
+      );
+    }
+
+    const dashboard = await getDashboard(auth.userId);
+
+    return NextResponse.json(dashboard, {
+      headers: HEADERS,
+    });
+
+  } catch {
+    console.error("Error obteniendo dashboard.");
+
     return NextResponse.json(
-      { error: "No autorizado" },
-      { status: 401 }
+      { error: "Error obteniendo el reporte" },
+      {
+        status: 500,
+        headers: HEADERS,
+      }
     );
   }
-
-  const {
-    data: { user },
-    error,
-  } = await supabaseAdmin.auth.getUser(token);
-
-  if (error || !user) {
-    return NextResponse.json(
-      { error: "Token inválido" },
-      { status: 401 }
-    );
-  }
-
-  const dashboard = await getDashboard(user.id);
-
-  return NextResponse.json(dashboard);
 }

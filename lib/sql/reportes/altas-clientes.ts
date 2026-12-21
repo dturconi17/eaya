@@ -1,4 +1,4 @@
-
+import "server-only";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 
 type Filtros = {

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { requireActiveUser } from "@/lib/auth/requireActiveUser";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -106,22 +107,25 @@ export async function GET(req: NextRequest) {
     // AUTENTICACIÓN
     // ========================================================
 
-    const token = req.headers
-      .get("Authorization")
-      ?.match(/^Bearer\s+(\S+)$/i)?.[1];
+    const auth = await requireActiveUser(req);
 
-    if (!token) {
-      return responderError("No autorizado", 401);
+    if (!auth.ok) {
+      return responderError(
+        auth.error ?? "No autorizado",
+        auth.status ?? 403
+      );
     }
 
-    const {
-      data: { user },
-      error: authError,
-    } = await supabaseAdmin.auth.getUser(token);
-
-    if (authError || !user) {
-      return responderError("Sesión inválida", 401);
+    if (!auth.userId) {
+      return responderError(
+        "No se pudo identificar al usuario",
+        500
+      );
     }
+
+    const user = {
+      id: auth.userId,
+    };
 
     // ========================================================
     // PERFIL Y ROL
@@ -306,8 +310,8 @@ export async function GET(req: NextRequest) {
         idsPermitidos === null
           ? [vendedorAplicado]
           : idsPermitidos.filter(
-              (id) => id === vendedorAplicado
-            );
+            (id) => id === vendedorAplicado
+          );
     }
 
     // ========================================================

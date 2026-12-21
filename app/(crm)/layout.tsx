@@ -1,4 +1,6 @@
 import { SidebarMenu } from "@/app/components/SidebarMenu";
+import CRMAuthGuard from "@/app/components/CRMAuthGuard";
+
 import styles from "./layout.module.css";
 
 export default function CRMLayout({
@@ -7,12 +9,14 @@ export default function CRMLayout({
   children: React.ReactNode;
 }) {
   return (
-    <div className={styles.crmLayout}>
-      <SidebarMenu />
+    <CRMAuthGuard>
+      <div className={styles.crmLayout}>
+        <SidebarMenu />
 
-      <div className={styles.crmContent}>
-        {children}
+        <div className={styles.crmContent}>
+          {children}
+        </div>
       </div>
-    </div>
+    </CRMAuthGuard>
   );
 }

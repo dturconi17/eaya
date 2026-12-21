@@ -1,5 +1,6 @@
+
 import { NextRequest, NextResponse } from "next/server";
-import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { requireActiveUser } from "@/lib/auth/requireActiveUser";
 
 const RECURSOS = new Set(["provincias", "localidades"]);
 
@@ -7,6 +8,44 @@ export async function GET(
     request: NextRequest,
     context: { params: Promise<{ recurso: string }> }
 ) {
+    // ==========================================
+    // VALIDAR USUARIO ACTIVO
+    // ==========================================
+
+    const auth = await requireActiveUser(request);
+
+    if (!auth.ok) {
+        return NextResponse.json(
+            { error: auth.error },
+            {
+                status: auth.status,
+                headers: {
+                    "Cache-Control": "no-store",
+                },
+            }
+        );
+    }
+
+    const { supabaseUser } = auth;
+
+    if (!supabaseUser) {
+        return NextResponse.json(
+            {
+                error: "No se pudo inicializar la sesión del usuario",
+            },
+            {
+                status: 500,
+                headers: {
+                    "Cache-Control": "no-store",
+                },
+            }
+        );
+    }
+
+    // ==========================================
+    // VALIDAR RECURSO
+    // ==========================================
+
     const { recurso } = await context.params;
 
     if (!RECURSOS.has(recurso)) {
@@ -34,7 +73,7 @@ export async function GET(
         // ==========================================
 
         if (recurso === "provincias") {
-            const { data, error } = await supabaseAdmin
+            const { data, error } = await supabaseUser
                 .from("geo_provincias")
                 .select("id, nombre")
                 .eq("activo", true)
@@ -44,10 +83,17 @@ export async function GET(
 
             const resultados = data ?? [];
 
-            return NextResponse.json({
-                resultados,
-                total: resultados.length,
-            });
+            return NextResponse.json(
+                {
+                    resultados,
+                    total: resultados.length,
+                },
+                {
+                    headers: {
+                        "Cache-Control": "private, no-store",
+                    },
+                }
+            );
         }
 
         // ==========================================
@@ -67,7 +113,7 @@ export async function GET(
         let inicio = 0;
 
         while (true) {
-            const { data, error } = await supabaseAdmin
+            const { data, error } = await supabaseUser
                 .from("geo_localidades")
                 .select("id, nombre, latitud, longitud")
                 .eq("activo", true)
@@ -96,22 +142,33 @@ export async function GET(
             inicio += pagina.length;
         }
 
-        return NextResponse.json({
-            resultados,
-            total: resultados.length,
-        });
+        return NextResponse.json(
+            {
+                resultados,
+                total: resultados.length,
+            },
+            {
+                headers: {
+                    "Cache-Control": "private, no-store",
+                },
+            }
+        );
 
-    } catch (error) {
+    } catch {
         console.error(
-            "Error consultando catálogo geográfico:",
-            error
+            "Error consultando catálogo geográfico."
         );
 
         return NextResponse.json(
             {
                 error: "No se pudo consultar el catálogo geográfico",
             },
-            { status: 502 }
+            {
+                status: 502,
+                headers: {
+                    "Cache-Control": "no-store",
+                },
+            }
         );
     }
 }

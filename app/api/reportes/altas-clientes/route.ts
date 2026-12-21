@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { requireActiveUser } from "@/lib/auth/requireActiveUser";
 import { getAltasClientes } from "@/lib/sql/reportes/altas-clientes";
 
 export const runtime = "nodejs";
@@ -11,27 +11,24 @@ export async function GET(req: NextRequest) {
     // AUTENTICACIÓN
     // ========================================================
 
-    const authorization = req.headers.get("Authorization");
+    const auth = await requireActiveUser(req);
 
-    const token = authorization
-      ?.match(/^Bearer\s+(\S+)$/i)?.[1];
-
-    if (!token) {
+    if (!auth.ok) {
       return NextResponse.json(
-        { error: "No autorizado" },
-        { status: 401 }
+        { error: auth.error },
+        {
+          status: auth.status,
+          headers: {
+            "Cache-Control": "private, no-store",
+          },
+        }
       );
     }
 
-    const {
-      data: { user },
-      error,
-    } = await supabaseAdmin.auth.getUser(token);
-
-    if (error || !user) {
+    if (!auth.userId) {
       return NextResponse.json(
-        { error: "Token inválido" },
-        { status: 401 }
+        { error: "No se pudo identificar al usuario" },
+        { status: 500 }
       );
     }
 
@@ -62,7 +59,7 @@ export async function GET(req: NextRequest) {
     // Los permisos se validan dentro de getAltasClientes.
     // ========================================================
 
-    const dashboard = await getAltasClientes(user.id, {
+    const dashboard = await getAltasClientes(auth.userId, {
       desde,
       hasta,
       supervisorId,

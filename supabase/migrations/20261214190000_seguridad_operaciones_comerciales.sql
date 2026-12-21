@@ -79,10 +79,11 @@ BEGIN
         WHERE tgrelid = 'public.lead_producto'::regclass
           AND NOT tgisinternal
           AND tgname NOT IN (
-              'trg_validar_identidad_lead_producto',
-              'trg_proteger_integridad_lead_producto',
-              'trg_validar_cupo_lead_producto'
-          )
+    'trg_validar_identidad_lead_producto',
+    'trg_proteger_integridad_lead_producto',
+    'trg_validar_cupo_lead_producto',
+    'trg_validar_credito_lead_producto'
+)
     ) THEN
         RAISE EXCEPTION 'Existen triggers adicionales: revisar antes de migrar';
     END IF;

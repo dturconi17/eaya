@@ -752,6 +752,67 @@ export default function UsersPage() {
     }
   }
 
+
+
+  // =========================================================
+  // ACTUALIZACION ADMINISTRATIVA SEGURA
+  // =========================================================
+
+  async function actualizarUsuarioSeguro(
+    userId: string,
+    cambios: {
+      role?: Role;
+      supervisor_id?: string | null;
+      punto_venta_id?: string | null;
+    }
+  ) {
+    const {
+      data: { session },
+      error: sessionError,
+    } = await supabase.auth.getSession();
+
+    if (sessionError || !session?.access_token) {
+      throw new Error(
+        "Tu sesión no es válida. Volvé a iniciar sesión."
+      );
+    }
+
+    const response = await fetch(
+      "/api/admin/update-user",
+      {
+        method: "PATCH",
+
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${session.access_token}`,
+        },
+
+        body: JSON.stringify({
+          id: userId,
+          ...cambios,
+        }),
+
+        cache: "no-store",
+      }
+    );
+
+    const resultado = await response
+      .json()
+      .catch(() => null);
+
+    if (!response.ok || resultado?.success !== true) {
+      throw new Error(
+        resultado?.error ||
+        "No se pudo actualizar el usuario."
+      );
+    }
+
+    return resultado;
+  }
+
+
+
+
   // =========================================================
   // ACTUALIZAR ROL
   // =========================================================
@@ -765,41 +826,19 @@ export default function UsersPage() {
       setError("");
       setMessage("");
 
-      const changes: {
-        role: Role;
-        supervisor_id?: null;
-        punto_venta_id?: null;
-      } = {
-        role: newRole,
-      };
-
-      if (
-        newRole !==
-        "vendedor"
-      ) {
-        changes.supervisor_id =
-          null;
-
-        changes.punto_venta_id =
-          null;
-      }
-
-      const {
-        error: updateError,
-      } = await supabase
-        .from("profiles")
-        .update(changes)
-        .eq("id", userId);
-
-      if (updateError) {
-        throw updateError;
-      }
+      await actualizarUsuarioSeguro(
+        userId,
+        {
+          role: newRole,
+        }
+      );
 
       await fetchUsers();
 
       setMessage(
         "Rol actualizado correctamente."
       );
+
     } catch (err) {
       console.error(
         "Error actualizando rol:",
@@ -811,6 +850,7 @@ export default function UsersPage() {
           ? err.message
           : "No fue posible actualizar el rol."
       );
+
     } finally {
       setSavingId(null);
     }
@@ -829,26 +869,19 @@ export default function UsersPage() {
       setError("");
       setMessage("");
 
-      const {
-        error: updateError,
-      } = await supabase
-        .from("profiles")
-        .update({
-          supervisor_id:
-            supervisorId ||
-            null,
-        })
-        .eq("id", userId);
-
-      if (updateError) {
-        throw updateError;
-      }
+      await actualizarUsuarioSeguro(
+        userId,
+        {
+          supervisor_id: supervisorId || null,
+        }
+      );
 
       await fetchUsers();
 
       setMessage(
         "Supervisor actualizado correctamente."
       );
+
     } catch (err) {
       console.error(
         "Error actualizando supervisor:",
@@ -860,6 +893,7 @@ export default function UsersPage() {
           ? err.message
           : "No fue posible actualizar el supervisor."
       );
+
     } finally {
       setSavingId(null);
     }
@@ -878,26 +912,19 @@ export default function UsersPage() {
       setError("");
       setMessage("");
 
-      const {
-        error: updateError,
-      } = await supabase
-        .from("profiles")
-        .update({
-          punto_venta_id:
-            puntoVentaId ||
-            null,
-        })
-        .eq("id", userId);
-
-      if (updateError) {
-        throw updateError;
-      }
+      await actualizarUsuarioSeguro(
+        userId,
+        {
+          punto_venta_id: puntoVentaId || null,
+        }
+      );
 
       await fetchUsers();
 
       setMessage(
         "Punto de venta actualizado correctamente."
       );
+
     } catch (err) {
       console.error(
         "Error actualizando punto de venta:",
@@ -909,10 +936,12 @@ export default function UsersPage() {
           ? err.message
           : "No fue posible actualizar el punto de venta."
       );
+
     } finally {
       setSavingId(null);
     }
   }
+
 
   // =========================================================
   // DESACTIVAR / REACTIVAR

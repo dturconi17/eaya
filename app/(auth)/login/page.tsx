@@ -15,7 +15,7 @@ import {
 import { supabase } from "@/lib/supabase";
 import styles from "./login.module.css";
 
-type Mode = "login" | "signup" | "reset";
+type Mode = "login" | "reset";
 
 function En1ClicLogo({ compact = false }: { compact?: boolean }) {
   if (compact) {
@@ -63,7 +63,6 @@ export default function LoginPage() {
   const [mode, setMode] = useState<Mode>("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [nombre, setNombre] = useState("");
   const [mostrarPassword, setMostrarPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -121,39 +120,6 @@ export default function LoginPage() {
     }
   }
 
-  async function handleSignUp() {
-    if (!email.trim() || !password || !nombre.trim()) {
-      setError("Completá todos los campos.");
-      return;
-    }
-
-    try {
-      setLoading(true);
-      setError(null);
-      setMessage(null);
-
-      const { error } = await supabase.auth.signUp({
-        email: email.trim().toLowerCase(),
-        password,
-        options: {
-          data: { full_name: nombre.trim() },
-        },
-      });
-
-      if (error) {
-        setError(error.message);
-        return;
-      }
-
-      setMessage("Usuario creado correctamente. Revisá tu email para continuar.");
-    } catch (err) {
-      console.error("Error creando usuario:", err);
-      setError("No fue posible crear el usuario.");
-    } finally {
-      setLoading(false);
-    }
-  }
-
   async function handleResetPassword() {
     if (!email.trim()) {
       setError("Ingresá tu email.");
@@ -186,22 +152,19 @@ export default function LoginPage() {
 
   async function ejecutarAccion() {
     if (mode === "login") return handleLogin();
-    if (mode === "signup") return handleSignUp();
     return handleResetPassword();
   }
 
   const titulo =
     mode === "login"
       ? "Bienvenido nuevamente"
-      : mode === "signup"
-      ? "Crear una cuenta"
+
       : "Recuperar contraseña";
 
   const descripcion =
     mode === "login"
       ? "Ingresá tus credenciales para acceder al CRM."
-      : mode === "signup"
-      ? "Registrá un nuevo usuario para comenzar."
+
       : "Ingresá tu email y te enviaremos las instrucciones.";
 
   const textoBoton =
@@ -209,8 +172,7 @@ export default function LoginPage() {
       ? "Procesando..."
       : mode === "login"
       ? "Ingresar"
-      : mode === "signup"
-      ? "Crear cuenta"
+
       : "Enviar email";
 
   return (
@@ -268,7 +230,6 @@ export default function LoginPage() {
               <div className={styles.header}>
                 <div className={styles.modeIcon}>
                   {mode === "login" && <LogIn size={22} />}
-                  {mode === "signup" && <UserPlus size={22} />}
                   {mode === "reset" && <KeyRound size={22} />}
                 </div>
                 <h2>{titulo}</h2>
@@ -277,18 +238,10 @@ export default function LoginPage() {
 
               <div className={styles.tabs}>
                 <button type="button" className={mode === "login" ? styles.tabActive : styles.tab} onClick={() => cambiarModo("login")}>Ingresar</button>
-                <button type="button" className={mode === "signup" ? styles.tabActive : styles.tab} onClick={() => cambiarModo("signup")}>Registro</button>
                 <button type="button" className={mode === "reset" ? styles.tabActive : styles.tab} onClick={() => cambiarModo("reset")}>Recuperar</button>
               </div>
 
               <form className={styles.form} onSubmit={(event) => { event.preventDefault(); ejecutarAccion(); }}>
-                {mode === "signup" && (
-                  <div className={styles.field}>
-                    <label>Nombre completo</label>
-                    <input type="text" placeholder="Ej. Juan Pérez" autoComplete="name" value={nombre} disabled={loading} onChange={(event) => setNombre(event.target.value)} />
-                  </div>
-                )}
-
                 <div className={styles.field}>
                   <label>Email</label>
                   <div className={styles.inputWrapper}>
@@ -302,7 +255,7 @@ export default function LoginPage() {
                     <label>Contraseña</label>
                     <div className={styles.inputWrapper}>
                       <KeyRound size={18} className={styles.inputIcon} />
-                      <input type={mostrarPassword ? "text" : "password"} placeholder="Ingresá tu contraseña" autoComplete={mode === "login" ? "current-password" : "new-password"} value={password} disabled={loading} className={styles.passwordInput} onChange={(event) => setPassword(event.target.value)} />
+                      <input type={mostrarPassword ? "text" : "password"} placeholder="Ingresá tu contraseña" autoComplete="current-password" value={password} disabled={loading} className={styles.passwordInput} onChange={(event) => setPassword(event.target.value)} />
                       <button type="button" className={styles.passwordToggle} onClick={() => setMostrarPassword((actual) => !actual)} aria-label={mostrarPassword ? "Ocultar contraseña" : "Mostrar contraseña"}>
                         {mostrarPassword ? <EyeOff size={18} /> : <Eye size={18} />}
                       </button>
@@ -315,7 +268,6 @@ export default function LoginPage() {
 
                 <button type="submit" className={styles.primaryButton} disabled={loading}>
                   {mode === "login" && <LogIn size={18} />}
-                  {mode === "signup" && <UserPlus size={18} />}
                   {mode === "reset" && <Mail size={18} />}
                   {textoBoton}
                 </button>

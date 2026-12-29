@@ -2,6 +2,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import {
+    getEquifaxConfig,
+    EquifaxConfigError,
+} from "@/lib/equifax/config";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -20,6 +24,22 @@ function responder(body: object, status = 200) {
 
 export async function GET(req: NextRequest) {
     try {
+
+        // Validar configuración antes de acceder
+        // a Supabase o recuperar información crediticia.
+
+        const config = getEquifaxConfig();
+
+        const ambiente = config.environment;
+
+        if (ambiente !== "sandbox") {
+            return responder({
+                success: false,
+                error: "Ambiente Equifax no habilitado",
+                codigo: "ENVIRONMENT_NOT_ALLOWED",
+            }, 503);
+        }
+
         const token = /^Bearer\s+(.+)$/i.exec(
             req.headers.get("authorization") ?? ""
         )?.[1];
@@ -74,16 +94,6 @@ export async function GET(req: NextRequest) {
             }, 403);
         }
 
-        if (
-            process.env.EQUIFAX_ENABLED !== "true" ||
-            process.env.EQUIFAX_ENVIRONMENT !== "sandbox"
-        ) {
-            return responder({
-                success: false,
-                error: "Integración Equifax no habilitada",
-                codigo: "DISABLED",
-            }, 503);
-        }
 
         const leadProductoId =
             req.nextUrl.searchParams.get("leadProductoId");
@@ -96,14 +106,12 @@ export async function GET(req: NextRequest) {
         }
 
         const sandboxClientId =
-            process.env.EQUIFAX_SANDBOX_CLIENT_ID;
+            config.operation.crmClientId;
 
-        if (
-            !sandboxClientId ||
-            !UUID.test(sandboxClientId) ||
-            leadProductoId !==
-                process.env.EQUIFAX_SANDBOX_OPERATION_ID
-        ) {
+        const sandboxOperationId =
+            config.operation.operationId;
+
+        if (leadProductoId !== sandboxOperationId) {
             return responder({
                 success: false,
                 error: "Operación no autorizada para Sandbox",
@@ -151,7 +159,7 @@ export async function GET(req: NextRequest) {
                 .eq("lead_producto_id", leadProductoId)
                 .eq("cliente_id", sandboxClientId)
                 .eq("producto_id", operacion.producto_id)
-                .eq("ambiente", "sandbox")
+                .eq("ambiente", ambiente)
                 .maybeSingle();
 
         if (errorVerificacion) {
@@ -161,7 +169,7 @@ export async function GET(req: NextRequest) {
         if (!verificacion) {
             return responder({
                 success: true,
-                ambiente: "sandbox",
+                ambiente: ambiente,
                 estado: "pendiente",
                 verificacion: null,
                 habilitaAlta: false,
@@ -206,7 +214,7 @@ export async function GET(req: NextRequest) {
 
         return responder({
             success: true,
-            ambiente: "sandbox",
+            ambiente: ambiente,
             estado,
             habilitaAlta: false,
             verificacion: {
@@ -222,7 +230,25 @@ export async function GET(req: NextRequest) {
             },
         });
 
-    } catch {
+        } catch (error) {
+
+        // No exponer credenciales ni detalles
+        // internos de configuración.
+
+        if (error instanceof EquifaxConfigError) {
+
+            const mensaje =
+                error.code === "DISABLED"
+                    ? "Integración Equifax no habilitada"
+                    : "La configuración Equifax no está habilitada";
+
+            return responder({
+                success: false,
+                error: mensaje,
+                codigo: error.code,
+            }, 503);
+        }
+
         console.error("Equifax GET: error interno");
 
         return responder({

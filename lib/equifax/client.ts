@@ -1,10 +1,15 @@
-
 import "server-only";
 
 import {
     getEquifaxAccessToken,
     invalidateEquifaxToken,
 } from "./auth";
+
+import {
+    getEquifaxConfig,
+    getEquifaxRuntimeEnvironment,
+    type EquifaxRuntimeConfig,
+} from "./config";
 
 import type {
     EquifaxEnvironment,
@@ -13,7 +18,13 @@ import type {
     EquifaxExecutionResult,
 } from "./types";
 
+// ======================================================
+// EAYA - Equifax / Veraz
+// Cliente HTTP centralizado
+// ======================================================
+
 export class EquifaxApiError extends Error {
+
     constructor(
         message: string,
         public readonly codigo: string,
@@ -22,127 +33,185 @@ export class EquifaxApiError extends Error {
         public readonly requiereRevision: boolean
     ) {
         super(message);
+
         this.name = "EquifaxApiError";
     }
 }
 
-function getRequiredEnv(name: string): string {
-    const value = process.env[name]?.trim();
+// ======================================================
+// Compatibilidad con los consumidores existentes
+// ======================================================
 
-    if (!value) {
+export function getEquifaxEnvironment():
+    EquifaxEnvironment {
+
+    return getEquifaxRuntimeEnvironment();
+}
+
+// ======================================================
+// Validación del identificador autorizado
+// ======================================================
+
+function validateEntityKey(
+    entityKey: string,
+    config: EquifaxRuntimeConfig
+): string {
+
+    if (
+        typeof entityKey !== "string" ||
+        !entityKey.trim()
+    ) {
         throw new Error(
-            `Variable de entorno Equifax faltante: ${name}`
+            "Identificador Equifax obligatorio"
         );
     }
 
-    return value;
-}
-
-export function getEquifaxEnvironment(): EquifaxEnvironment {
-    const ambiente = getRequiredEnv("EQUIFAX_ENVIRONMENT");
+    const normalizedEntityKey = entityKey.trim();
 
     if (
-        ambiente !== "sandbox" &&
-        ambiente !== "test" &&
-        ambiente !== "live"
+        normalizedEntityKey !==
+        config.operation.entityKey
     ) {
-        throw new Error("Ambiente Equifax inválido");
+        throw new Error(
+            "Identificador no autorizado para Equifax"
+        );
     }
 
-    return ambiente;
+    return normalizedEntityKey;
 }
 
-export function buildEquifaxRequest(
-    entityKey: string
+// ======================================================
+// Construcción interna de la solicitud
+// ======================================================
+
+function createExecutionRequest(
+    entityKey: string,
+    config: EquifaxRuntimeConfig
 ): EquifaxExecutionRequest {
-    if (!entityKey.trim()) {
-        throw new Error("Identificador Equifax obligatorio");
-    }
+
+    const authorizedEntityKey =
+        validateEntityKey(entityKey, config);
 
     return {
+
         applicants: {
+
             primaryConsumer: {
+
                 personalInformation: {
-                    entityKey: entityKey.trim(),
+
+                    entityKey: authorizedEntityKey,
                 },
             },
         },
+
         productData: {
-            productName: getRequiredEnv(
-                "EQUIFAX_PRODUCT_NAME"
-            ),
-            productOrch: getRequiredEnv(
-                "EQUIFAX_PRODUCT_ORCH"
-            ),
-            configuration: getRequiredEnv(
-                "EQUIFAX_CONFIGURATION"
-            ),
-            customer: getRequiredEnv(
-                "EQUIFAX_CUSTOMER"
-            ),
-            model: getRequiredEnv(
-                "EQUIFAX_MODEL"
-            ),
+
+            productName:
+                config.product.productName,
+
+            productOrch:
+                config.product.productOrch,
+
+            configuration:
+                config.product.configuration,
+
+            customer:
+                config.product.customer,
+
+            model:
+                config.product.model,
         },
     };
 }
 
+// ======================================================
+// Construcción pública de la solicitud
+// ======================================================
+
+export function buildEquifaxRequest(
+    entityKey: string
+): EquifaxExecutionRequest {
+
+    const config = getEquifaxConfig();
+
+    return createExecutionRequest(
+        entityKey,
+        config
+    );
+}
+
+// ======================================================
+// Ejecución de consulta crediticia
+// ======================================================
+
 export async function executeEquifaxTransaction(
     entityKey: string
 ): Promise<EquifaxExecutionResult> {
-    if (process.env.EQUIFAX_ENABLED !== "true") {
-        throw new Error(
-            "La integración Equifax está deshabilitada"
-        );
-    }
 
-    const ambiente = getEquifaxEnvironment();
-    const baseUrl = getRequiredEnv("EQUIFAX_BASE_URL");
+    // 1. Validar la configuración integral.
 
-    // Primera etapa: únicamente Sandbox.
-    if (
-        ambiente !== "sandbox" ||
-        baseUrl.replace(/\/+$/, "") !==
-            "https://api.sandbox.latam.equifax.com"
-    ) {
-        throw new Error(
-            "Ambiente Equifax todavía no habilitado"
-        );
-    }
+    const config = getEquifaxConfig();
 
-    // Solo identificadores sintéticos de prueba.
-    if (!["987654321", "123456789"].includes(entityKey)) {
-        throw new Error(
-            "Identificador no habilitado para Sandbox"
-        );
-    }
+    // 2. Construir la solicitud autorizada.
 
-    const payload = buildEquifaxRequest(entityKey);
+    const payload = createExecutionRequest(
+        entityKey,
+        config
+    );
+
+    // 3. Obtener token OAuth.
+
     const token = await getEquifaxAccessToken();
 
-    const url =
-        `${baseUrl.replace(/\/+$/, "")}` +
-        "/business/interconnect/v1/" +
-        "decision-orchestrations/execute";
+    // 4. Confirmar que la configuración no cambió
+    // durante la autenticación.
+
+    const currentConfig = getEquifaxConfig();
+
+    if (
+        JSON.stringify(currentConfig) !==
+        JSON.stringify(config)
+    ) {
+        throw new Error(
+            "La configuración Equifax cambió durante la autenticación"
+        );
+    }
+
+    // 5. Ejecutar la consulta.
 
     const inicio = Date.now();
 
     let response: Response;
 
     try {
-        response = await fetch(url, {
-            method: "POST",
-            headers: {
-                Authorization: `Bearer ${token}`,
-                "Content-Type": "application/json",
-                Accept: "application/json",
-            },
-            body: JSON.stringify(payload),
-            cache: "no-store",
-            redirect: "error",
-            signal: AbortSignal.timeout(30000),
-        });
+
+        response = await fetch(
+            config.executionUrl,
+            {
+                method: "POST",
+
+                headers: {
+                    Authorization: `Bearer ${token}`,
+
+                    "Content-Type":
+                        "application/json",
+
+                    Accept: "application/json",
+                },
+
+                body: JSON.stringify(payload),
+
+                cache: "no-store",
+
+                redirect: "error",
+
+                signal: AbortSignal.timeout(30000),
+            }
+        );
+
     } catch {
+
         throw new EquifaxApiError(
             "No se pudo confirmar la ejecución en Equifax",
             "NETWORK_OR_TIMEOUT",
@@ -152,11 +221,18 @@ export async function executeEquifaxTransaction(
         );
     }
 
+    // 6. Invalidar token ante rechazo de autenticación.
+    // No repetir automáticamente la consulta.
+
     if (response.status === 401) {
+
         invalidateEquifaxToken();
     }
 
+    // 7. Validar estado HTTP.
+
     if (!response.ok) {
+
         throw new EquifaxApiError(
             `Equifax devolvió HTTP ${response.status}`,
             `HTTP_${response.status}`,
@@ -166,11 +242,16 @@ export async function executeEquifaxTransaction(
         );
     }
 
+    // 8. Interpretar respuesta JSON.
+
     let data: EquifaxExecutionResponse;
 
     try {
+
         data = await response.json();
+
     } catch {
+
         throw new EquifaxApiError(
             "Respuesta Equifax no válida",
             "INVALID_JSON",
@@ -180,6 +261,8 @@ export async function executeEquifaxTransaction(
         );
     }
 
+    // 9. Validar respuesta técnica.
+
     if (
         !data ||
         typeof data.transactionId !== "string" ||
@@ -187,6 +270,7 @@ export async function executeEquifaxTransaction(
         typeof data.status !== "string" ||
         !data.status.trim()
     ) {
+
         throw new EquifaxApiError(
             "Respuesta Equifax incompleta",
             "INVALID_RESPONSE",
@@ -196,10 +280,16 @@ export async function executeEquifaxTransaction(
         );
     }
 
+    // 10. Devolver resultado técnico.
+
     return {
-        ambiente,
+
+        ambiente: config.environment,
+
         httpStatus: response.status,
+
         duracionMs: Date.now() - inicio,
+
         respuesta: data,
     };
 }

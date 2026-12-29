@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import {
+    getEquifaxConfig,
+    EquifaxConfigError,
+} from "@/lib/equifax/config";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -31,17 +35,17 @@ function fallo(
 
 export async function GET(req: NextRequest) {
     try {
-        // 1. Validar configuración.
+        // 1. Validar configuración integral.
+        // Antes de realizar cualquier consulta a Supabase.
 
-        if (process.env.EQUIFAX_ENABLED !== "true") {
-            return fallo(
-                "La integración Equifax está deshabilitada",
-                "DISABLED",
-                503
-            );
-        }
+        const config = getEquifaxConfig();
 
-        if (process.env.EQUIFAX_ENVIRONMENT !== "sandbox") {
+        const ambiente = config.environment;
+
+        // TEST permanece bloqueado hasta completar
+        // la habilitación técnica y comercial.
+
+        if (ambiente !== "sandbox") {
             return fallo(
                 "Ambiente Equifax no habilitado",
                 "ENVIRONMENT_NOT_ALLOWED",
@@ -96,7 +100,8 @@ export async function GET(req: NextRequest) {
 
         const usuarioId = sesion.user.id;
 
-        // 3. Validar administrador activo.
+                // 3. Validar usuario activo y rol autorizado.
+        // El gerente tiene acceso exclusivamente de lectura.
 
         const { data: perfil, error: perfilError } =
             await supabaseAdmin
@@ -126,10 +131,10 @@ export async function GET(req: NextRequest) {
             req.nextUrl.searchParams.get("leadProductoId");
 
         const sandboxOperationId =
-            process.env.EQUIFAX_SANDBOX_OPERATION_ID;
+            config.operation.operationId;
 
         const sandboxClientId =
-            process.env.EQUIFAX_SANDBOX_CLIENT_ID;
+            config.operation.crmClientId;
 
         if (
             !leadProductoId ||
@@ -142,13 +147,7 @@ export async function GET(req: NextRequest) {
             );
         }
 
-        if (
-            !sandboxOperationId ||
-            !sandboxClientId ||
-            !UUID.test(sandboxOperationId) ||
-            !UUID.test(sandboxClientId) ||
-            leadProductoId !== sandboxOperationId
-        ) {
+                if (leadProductoId !== sandboxOperationId) {
             return fallo(
                 "Operación no habilitada para Sandbox",
                 "SANDBOX_RESTRICTED",
@@ -240,7 +239,7 @@ export async function GET(req: NextRequest) {
                     "id, cliente_id, producto_id, estado, ambiente, updated_at"
                 )
                 .eq("lead_producto_id", leadProductoId)
-                .eq("ambiente", "sandbox")
+                                .eq("ambiente", ambiente)
                 .maybeSingle();
 
         if (verificacionError) {
@@ -250,7 +249,7 @@ export async function GET(req: NextRequest) {
         if (!verificacion) {
             return responder({
                 success: true,
-                ambiente: "sandbox",
+                ambiente: ambiente,
                 estado: "pendiente",
                 verificacionId: null,
                 decisionCrediticia: null,
@@ -347,7 +346,7 @@ export async function GET(req: NextRequest) {
 
         return responder({
             success: true,
-            ambiente: "sandbox",
+                            ambiente: ambiente,
             verificacionId: verificacion.id,
             intentoId: intento?.id ?? null,
             estado: verificacion.estado,
@@ -369,7 +368,25 @@ export async function GET(req: NextRequest) {
             simulado: true,
         });
 
-    } catch {
+    } catch (error) {
+
+        // Errores de configuración y seguridad.
+        // No exponer valores de variables de entorno.
+
+        if (error instanceof EquifaxConfigError) {
+
+            const mensaje =
+                error.code === "DISABLED"
+                    ? "La integración Equifax está deshabilitada"
+                    : "La configuración Equifax no está habilitada";
+
+            return fallo(
+                mensaje,
+                error.code,
+                503
+            );
+        }
+
         console.error("Equifax estado: error interno");
 
         return fallo(

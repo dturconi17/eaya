@@ -7,6 +7,11 @@ import {
     EquifaxServiceError,
 } from "@/lib/equifax/consultar-riesgo";
 
+import {
+    getEquifaxConfig,
+    EquifaxConfigError,
+} from "@/lib/equifax/config";
+
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -79,17 +84,22 @@ async function obtenerUsuario(
 
 export async function POST(req: NextRequest) {
     try {
-        // 1. Interruptor general de seguridad.
+// 1. Validar configuración integral de Equifax.
+// No realizar solicitudes a Supabase ni al proveedor
+// antes de confirmar el ambiente autorizado.
 
-        if (
-            process.env.EQUIFAX_ENABLED !== "true"
-        ) {
-            return fallo(
-                "La integración Equifax está deshabilitada",
-                "DISABLED",
-                503
-            );
-        }
+const config = getEquifaxConfig();
+
+// TEST continúa bloqueado hasta completar
+// la habilitación técnica y comercial.
+
+if (config.environment !== "sandbox") {
+    return fallo(
+        "Ambiente Equifax no habilitado",
+        "ENVIRONMENT_NOT_ALLOWED",
+        503
+    );
+}
 
         // 2. Autenticar al usuario.
 
@@ -159,6 +169,17 @@ export async function POST(req: NextRequest) {
             );
         }
 
+// Restringir el endpoint a la operación ficticia
+// autorizada en la configuración centralizada.
+
+if (leadProductoId !== config.operation.operationId) {
+    return fallo(
+        "Operación no habilitada para Sandbox",
+        "SANDBOX_RESTRICTED",
+        403
+    );
+}
+
         // 4. Ejecutar el orquestador.
 
         const resultado =
@@ -177,7 +198,25 @@ export async function POST(req: NextRequest) {
         });
 
     } catch (error) {
-        if (error instanceof EquifaxServiceError) {
+
+    // Errores de configuración y seguridad.
+    // No exponer valores de variables de entorno.
+
+    if (error instanceof EquifaxConfigError) {
+
+        const mensaje =
+            error.code === "DISABLED"
+                ? "La integración Equifax está deshabilitada"
+                : "La configuración Equifax no está habilitada";
+
+        return fallo(
+            mensaje,
+            error.code,
+            503
+        );
+    }
+
+    if (error instanceof EquifaxServiceError) {
             return fallo(
                 error.message,
                 error.codigo,

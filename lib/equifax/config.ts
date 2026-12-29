@@ -1,0 +1,398 @@
+import "server-only";
+const EAYA_TEST_PROJECT_REF = "qgiqxoevdzbxzhbqnxyx";
+
+// ======================================================
+// EAYA - Equifax / Veraz
+// Configuración centralizada de ambientes
+// ======================================================
+
+export type EquifaxEnvironment =
+    | "sandbox"
+    | "test"
+    | "live";
+
+export type EquifaxNonProductionEnvironment =
+    | "sandbox"
+    | "test";
+
+export type EquifaxConfigErrorCode =
+    | "DISABLED"
+    | "ENVIRONMENT_NOT_ALLOWED"
+    | "DATABASE_ENVIRONMENT_MISMATCH"
+    | "CONFIG_ERROR";
+
+// ======================================================
+// Interfaces de configuración
+// ======================================================
+
+export interface EquifaxOAuthConfig {
+    clientId: string;
+    clientSecret: string;
+    scope: string;
+    tokenUrl: string;
+}
+
+export interface EquifaxProductConfig {
+    productName: string;
+    productOrch: string;
+    configuration: string;
+    customer: string;
+    model: string;
+}
+
+export interface EquifaxOperationConfig {
+    crmClientId: string;
+    operationId: string;
+    entityKey: string;
+}
+
+export interface EquifaxRuntimeConfig {
+    environment: EquifaxNonProductionEnvironment;
+    baseUrl: string;
+    executionUrl: string;
+    oauth: EquifaxOAuthConfig;
+    product: EquifaxProductConfig;
+    operation: EquifaxOperationConfig;
+}
+
+// ======================================================
+// Errores de configuración
+// ======================================================
+
+export class EquifaxConfigError extends Error {
+
+    constructor(
+        public readonly code: EquifaxConfigErrorCode,
+        message: string
+    ) {
+        super(message);
+        this.name = "EquifaxConfigError";
+    }
+}
+
+// ======================================================
+// Estado de la integración
+// ======================================================
+
+export function isEquifaxEnabled(): boolean {
+
+    return process.env.EQUIFAX_ENABLED === "true";
+}
+
+// ======================================================
+// Ambiente seleccionado
+// ======================================================
+
+export function getEquifaxEnvironment():
+    EquifaxNonProductionEnvironment {
+
+    if (!isEquifaxEnabled()) {
+        throw new EquifaxConfigError(
+            "DISABLED",
+            "La integración Equifax está deshabilitada."
+        );
+    }
+
+    const environment =
+        process.env.EQUIFAX_ENVIRONMENT;
+
+    if (
+        environment !== "sandbox" &&
+        environment !== "test"
+    ) {
+        throw new EquifaxConfigError(
+            "ENVIRONMENT_NOT_ALLOWED",
+            "Ambiente Equifax no habilitado."
+        );
+    }
+
+    return environment;
+}
+
+// ======================================================
+// Identificación del proyecto Supabase
+// ======================================================
+
+function getSupabaseProjectRef(): string {
+
+    const supabaseUrl =
+        process.env.NEXT_PUBLIC_SUPABASE_URL;
+
+    if (!supabaseUrl) {
+        throw new EquifaxConfigError(
+            "CONFIG_ERROR",
+            "Configuración de Supabase incompleta."
+        );
+    }
+
+    let url: URL;
+
+    try {
+        url = new URL(supabaseUrl);
+    } catch {
+        throw new EquifaxConfigError(
+            "CONFIG_ERROR",
+            "URL de Supabase inválida."
+        );
+    }
+
+    const match = /^([a-z0-9]{20})\.supabase\.co$/
+        .exec(url.hostname);
+
+    if (
+        url.protocol !== "https:" ||
+        !match ||
+        url.username ||
+        url.password ||
+        url.port
+    ) {
+        throw new EquifaxConfigError(
+            "CONFIG_ERROR",
+            "Proyecto Supabase no reconocido."
+        );
+    }
+
+    return match[1];
+}
+
+// ======================================================
+// Protección de ambientes internos
+// ======================================================
+
+export function assertEquifaxDatabaseEnvironment(): void {
+
+    // 1. Bloquear ejecuciones en Vercel Production
+
+    if (process.env.VERCEL_ENV === "production") {
+        throw new EquifaxConfigError(
+            "DATABASE_ENVIRONMENT_MISMATCH",
+            "Equifax de prueba no está permitido en producción."
+        );
+    }
+
+    // 2. Validar la variable de entorno
+
+    const expectedProjectRef =
+        process.env.EQUIFAX_ALLOWED_TEST_SUPABASE_REF;
+
+    if (
+        !expectedProjectRef ||
+        !/^[a-z0-9]{20}$/.test(expectedProjectRef)
+    ) {
+        throw new EquifaxConfigError(
+            "CONFIG_ERROR",
+            "Proyecto Supabase de pruebas no configurado."
+        );
+    }
+
+    // 3. Comparar contra la referencia fija de Eaya-Test
+
+    if (expectedProjectRef !== EAYA_TEST_PROJECT_REF) {
+        throw new EquifaxConfigError(
+            "DATABASE_ENVIRONMENT_MISMATCH",
+            "El proyecto autorizado no corresponde a Eaya-Test."
+        );
+    }
+
+    // 4. Identificar el proyecto configurado en Supabase
+
+    const currentProjectRef =
+        getSupabaseProjectRef();
+
+    // 5. Validar que ambas referencias coincidan
+
+    if (
+        currentProjectRef !== expectedProjectRef ||
+        currentProjectRef !== EAYA_TEST_PROJECT_REF
+    ) {
+        throw new EquifaxConfigError(
+            "DATABASE_ENVIRONMENT_MISMATCH",
+            "La base de datos no corresponde al ambiente autorizado."
+        );
+    }
+}
+
+// ======================================================
+// Validación integral del ambiente
+// ======================================================
+
+export function getEquifaxRuntimeEnvironment():
+    EquifaxNonProductionEnvironment {
+
+    const environment =
+        getEquifaxEnvironment();
+
+    assertEquifaxDatabaseEnvironment();
+
+    return environment;
+}
+
+// ======================================================
+// Lectura segura de variables de entorno
+// ======================================================
+
+function getRequiredEnv(name: string): string {
+
+    const value = process.env[name]?.trim();
+
+    if (!value) {
+        throw new EquifaxConfigError(
+            "CONFIG_ERROR",
+            `Variable Equifax faltante: ${name}`
+        );
+    }
+
+    return value;
+}
+
+// ======================================================
+// Validación de identificadores internos
+// ======================================================
+
+const UUID =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function getRequiredUUID(name: string): string {
+
+    const value = getRequiredEnv(name);
+
+    if (!UUID.test(value)) {
+        throw new EquifaxConfigError(
+            "CONFIG_ERROR",
+            `Identificador Equifax inválido: ${name}`
+        );
+    }
+
+    return value;
+}
+
+// ======================================================
+// URLs autorizadas de Sandbox
+// ======================================================
+
+const SANDBOX_BASE_URL =
+    "https://api.sandbox.latam.equifax.com";
+
+const SANDBOX_TOKEN_URL =
+    `${SANDBOX_BASE_URL}/v2/oauth/token`;
+
+const SANDBOX_EXECUTION_URL =
+    `${SANDBOX_BASE_URL}/business/interconnect/v1/` +
+    "decision-orchestrations/execute";
+
+// ======================================================
+// Configuración integral de Sandbox
+// ======================================================
+
+function getSandboxConfig(): EquifaxRuntimeConfig {
+
+    const baseUrl = getRequiredEnv("EQUIFAX_BASE_URL")
+        .replace(/\/+$/, "");
+
+    if (baseUrl !== SANDBOX_BASE_URL) {
+        throw new EquifaxConfigError(
+            "ENVIRONMENT_NOT_ALLOWED",
+            "URL Equifax Sandbox no autorizada."
+        );
+    }
+
+    const entityKey = getRequiredEnv(
+        "EQUIFAX_SANDBOX_ENTITY_KEY"
+    );
+
+    if (!["987654321", "123456789"].includes(entityKey)) {
+        throw new EquifaxConfigError(
+            "CONFIG_ERROR",
+            "Identificador no autorizado para Sandbox."
+        );
+    }
+
+    return {
+        environment: "sandbox",
+
+        baseUrl,
+
+        executionUrl: SANDBOX_EXECUTION_URL,
+
+        oauth: {
+            clientId: getRequiredEnv(
+                "EQUIFAX_CLIENT_ID"
+            ),
+            clientSecret: getRequiredEnv(
+                "EQUIFAX_CLIENT_SECRET"
+            ),
+            scope: getRequiredEnv(
+                "EQUIFAX_SCOPE"
+            ),
+            tokenUrl: SANDBOX_TOKEN_URL,
+        },
+
+        product: {
+            productName: getRequiredEnv(
+                "EQUIFAX_PRODUCT_NAME"
+            ),
+            productOrch: getRequiredEnv(
+                "EQUIFAX_PRODUCT_ORCH"
+            ),
+            configuration: getRequiredEnv(
+                "EQUIFAX_CONFIGURATION"
+            ),
+            customer: getRequiredEnv(
+                "EQUIFAX_CUSTOMER"
+            ),
+            model: getRequiredEnv(
+                "EQUIFAX_MODEL"
+            ),
+        },
+
+        operation: {
+            crmClientId: getRequiredUUID(
+                "EQUIFAX_SANDBOX_CLIENT_ID"
+            ),
+            operationId: getRequiredUUID(
+                "EQUIFAX_SANDBOX_OPERATION_ID"
+            ),
+            entityKey,
+        },
+    };
+}
+
+// ======================================================
+// Configuración integral de TEST
+// ======================================================
+
+function getTestConfig(): EquifaxRuntimeConfig {
+
+    // TEST permanece bloqueado hasta confirmar
+    // el contrato técnico y las URLs del proveedor.
+
+    throw new EquifaxConfigError(
+        "ENVIRONMENT_NOT_ALLOWED",
+        "La configuración Equifax TEST aún no está habilitada."
+    );
+}
+
+// ======================================================
+// Configuración centralizada de Equifax
+// ======================================================
+
+export function getEquifaxConfig(): EquifaxRuntimeConfig {
+
+    const environment =
+        getEquifaxRuntimeEnvironment();
+
+    switch (environment) {
+
+        case "sandbox":
+            return getSandboxConfig();
+
+        case "test":
+            return getTestConfig();
+
+        default:
+            throw new EquifaxConfigError(
+                "ENVIRONMENT_NOT_ALLOWED",
+                "Ambiente Equifax no habilitado."
+            );
+    }
+}

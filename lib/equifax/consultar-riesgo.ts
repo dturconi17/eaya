@@ -7,9 +7,15 @@ import { getEquifaxAccessToken } from "./auth";
 import {
     executeEquifaxTransaction,
     buildEquifaxRequest,
-    getEquifaxEnvironment,
     EquifaxApiError,
 } from "./client";
+
+import {
+    getEquifaxConfig,
+    isEquifaxEnabled,
+    EquifaxConfigError,
+    type EquifaxRuntimeConfig,
+} from "./config";
 
 interface ConsultarRiesgoParams {
     usuarioId: string;
@@ -52,6 +58,36 @@ export class EquifaxServiceError extends Error {
 
 const UUID =
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// ======================================================
+// Validación centralizada de configuración Equifax
+// ======================================================
+
+function obtenerConfiguracionEquifax():
+    EquifaxRuntimeConfig {
+
+    try {
+
+        return getEquifaxConfig();
+
+    } catch (error) {
+
+        if (error instanceof EquifaxConfigError) {
+
+            throw new EquifaxServiceError(
+                "La configuración Equifax no está habilitada",
+                error.code,
+                503
+            );
+        }
+
+        throw new EquifaxServiceError(
+            "No se pudo validar la configuración Equifax",
+            "CONFIG_ERROR",
+            503
+        );
+    }
+}
 
 async function finalizarConsulta(
     params: FinalizarConsultaParams
@@ -110,7 +146,7 @@ export async function consultarRiesgoCrediticio(
 
     // 1. Interruptor general.
 
-    if (process.env.EQUIFAX_ENABLED !== "true") {
+    if (!isEquifaxEnabled()) {
         throw new EquifaxServiceError(
             "La integración Equifax está deshabilitada",
             "DISABLED",
@@ -131,19 +167,18 @@ export async function consultarRiesgoCrediticio(
         );
     }
 
-    // 3. Validar ambiente y URL.
+        // 3. Validar configuración integral.
+    // Debe ejecutarse antes de acceder a Supabase.
 
-    const ambiente = getEquifaxEnvironment();
+    const config = obtenerConfiguracionEquifax();
 
-    const baseUrl = process.env.EQUIFAX_BASE_URL
-        ?.trim()
-        .replace(/\/+$/, "");
+    const ambiente = config.environment;
 
-    if (
-        ambiente !== "sandbox" ||
-        baseUrl !==
-        "https://api.sandbox.latam.equifax.com"
-    ) {
+    // Mantener TEST bloqueado también
+    // a nivel de servicio comercial.
+
+    if (ambiente !== "sandbox") {
+
         throw new EquifaxServiceError(
             "Ambiente Equifax no habilitado",
             "ENVIRONMENT_NOT_ALLOWED",
@@ -151,29 +186,40 @@ export async function consultarRiesgoCrediticio(
         );
     }
 
-    // 4. Restringir Sandbox a una operación ficticia.
+    // 4. Restringir la consulta a la operación
+    // y al cliente ficticio configurados.
 
     const sandboxOperationId =
-        process.env.EQUIFAX_SANDBOX_OPERATION_ID;
+        config.operation.operationId;
 
     const sandboxClientId =
-        process.env.EQUIFAX_SANDBOX_CLIENT_ID;
+        config.operation.crmClientId;
 
     const entityKey =
-        process.env.EQUIFAX_SANDBOX_ENTITY_KEY ?? "";
+        config.operation.entityKey;
 
-    if (
-        !sandboxOperationId ||
-        !sandboxClientId ||
-        !UUID.test(sandboxOperationId) ||
-        !UUID.test(sandboxClientId) ||
-        leadProductoId !== sandboxOperationId ||
-        !["987654321", "123456789"].includes(entityKey)
-    ) {
+    if (leadProductoId !== sandboxOperationId) {
+
         throw new EquifaxServiceError(
             "Operación no habilitada para pruebas Sandbox",
             "SANDBOX_RESTRICTED",
             403
+        );
+    }
+
+    // Validar la construcción de la solicitud
+    // antes de generar cualquier reserva.
+
+    try {
+
+        buildEquifaxRequest(entityKey);
+
+    } catch {
+
+        throw new EquifaxServiceError(
+            "Configuración Equifax incompleta",
+            "CONFIG_ERROR",
+            503
         );
     }
 
@@ -219,6 +265,24 @@ export async function consultarRiesgoCrediticio(
             "Operación Sandbox inválida",
             "INVALID_SANDBOX_OPERATION",
             403
+        );
+    }
+
+    // Confirmar que la configuración no cambió
+    // durante las validaciones comerciales.
+
+    const configAntesReserva =
+        obtenerConfiguracionEquifax();
+
+    if (
+        JSON.stringify(configAntesReserva) !==
+        JSON.stringify(config)
+    ) {
+
+        throw new EquifaxServiceError(
+            "La configuración Equifax cambió durante la validación",
+            "CONFIG_CHANGED",
+            503
         );
     }
 
@@ -288,11 +352,28 @@ export async function consultarRiesgoCrediticio(
 
     const intentoId = reserva.intento_id;
 
-    // 10. Validar configuración antes de consultar.
+        // 10. Confirmar configuración después de reservar.
+    // Todavía no se ejecutó la consulta crediticia.
 
     try {
+
+        const configDespuesReserva =
+            obtenerConfiguracionEquifax();
+
+        if (
+            JSON.stringify(configDespuesReserva) !==
+            JSON.stringify(config)
+        ) {
+
+            throw new Error(
+                "La configuración Equifax cambió"
+            );
+        }
+
         buildEquifaxRequest(entityKey);
+
     } catch {
+
         await finalizarConsulta({
             intentoId,
             estado: "error",
@@ -300,7 +381,7 @@ export async function consultarRiesgoCrediticio(
         });
 
         throw new EquifaxServiceError(
-            "Configuración Equifax incompleta",
+            "Configuración Equifax inválida",
             "CONFIG_ERROR",
             503
         );
@@ -322,6 +403,39 @@ export async function consultarRiesgoCrediticio(
             "No se pudo autenticar con Equifax",
             "OAUTH_ERROR",
             502
+        );
+    }
+
+    // Confirmar que OAuth no fue acompañado
+    // por un cambio de configuración.
+
+    try {
+
+        const configDespuesOAuth =
+            obtenerConfiguracionEquifax();
+
+        if (
+            JSON.stringify(configDespuesOAuth) !==
+            JSON.stringify(config)
+        ) {
+
+            throw new Error(
+                "La configuración Equifax cambió durante OAuth"
+            );
+        }
+
+    } catch {
+
+        await finalizarConsulta({
+            intentoId,
+            estado: "error",
+            codigoError: "CONFIG_CHANGED",
+        });
+
+        throw new EquifaxServiceError(
+            "La configuración Equifax cambió durante la autenticación",
+            "CONFIG_CHANGED",
+            503
         );
     }
 

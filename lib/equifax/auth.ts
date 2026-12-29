@@ -1,5 +1,16 @@
-
 import "server-only";
+
+import { createHash } from "node:crypto";
+
+import {
+    getEquifaxConfig,
+    type EquifaxRuntimeConfig,
+} from "./config";
+
+// ======================================================
+// EAYA - Equifax / Veraz
+// Autenticación OAuth centralizada
+// ======================================================
 
 interface EquifaxTokenResponse {
     access_token: string;
@@ -13,38 +24,51 @@ interface CachedToken {
     expiresAt: number;
 }
 
-let cachedToken: CachedToken | null = null;
-let tokenRequest: Promise<string> | null = null;
+// ======================================================
+// Caché de autenticación
+// ======================================================
 
-function getRequiredEnv(name: string): string {
-    const value = process.env[name]?.trim();
+const cachedTokens = new Map<string, CachedToken>();
 
-    if (!value) {
-        throw new Error(
-            `Variable de entorno Equifax faltante: ${name}`
-        );
-    }
+const tokenRequests = new Map<string, Promise<string>>();
 
-    return value;
+let cacheGeneration = 0;
+
+// ======================================================
+// Identificación de la configuración OAuth
+// ======================================================
+
+function getTokenCacheKey(
+    config: EquifaxRuntimeConfig
+): string {
+
+    return createHash("sha256")
+        .update(
+            JSON.stringify([
+                config.environment,
+                config.oauth.tokenUrl,
+                config.oauth.clientId,
+                config.oauth.clientSecret,
+                config.oauth.scope,
+            ])
+        )
+        .digest("hex");
 }
 
-async function requestAccessToken(): Promise<string> {
-    const baseUrl = getRequiredEnv("EQUIFAX_BASE_URL")
-        .replace(/\/+$/, "");
+// ======================================================
+// Solicitud de token OAuth
+// ======================================================
 
-    const ambiente = getRequiredEnv("EQUIFAX_ENVIRONMENT");
+async function requestAccessToken(
+    config: EquifaxRuntimeConfig
+): Promise<CachedToken> {
 
-    if (
-        ambiente !== "sandbox" ||
-        baseUrl !== "https://api.sandbox.latam.equifax.com"
-    ) {
-        throw new Error(
-            "Ambiente o URL de autenticación Equifax no habilitados"
-        );
-    }
-    const clientId = getRequiredEnv("EQUIFAX_CLIENT_ID");
-    const clientSecret = getRequiredEnv("EQUIFAX_CLIENT_SECRET");
-    const scope = getRequiredEnv("EQUIFAX_SCOPE");
+    const {
+        clientId,
+        clientSecret,
+        scope,
+        tokenUrl,
+    } = config.oauth;
 
     const credentials = Buffer.from(
         `${clientId}:${clientSecret}`
@@ -56,18 +80,25 @@ async function requestAccessToken(): Promise<string> {
     });
 
     const response = await fetch(
-        `${baseUrl.replace(/\/+$/, "")}/v2/oauth/token`,
+        tokenUrl,
         {
             method: "POST",
+
             headers: {
                 Authorization: `Basic ${credentials}`,
+
                 "Content-Type":
                     "application/x-www-form-urlencoded",
+
                 Accept: "application/json",
             },
+
             body: body.toString(),
+
             cache: "no-store",
+
             redirect: "error",
+
             signal: AbortSignal.timeout(15000),
         }
     );
@@ -78,11 +109,13 @@ async function requestAccessToken(): Promise<string> {
         );
     }
 
-    const data: EquifaxTokenResponse = await response.json();
+    const data: EquifaxTokenResponse =
+        await response.json();
 
     if (
+        !data ||
         typeof data.access_token !== "string" ||
-        !data.access_token ||
+        !data.access_token.trim() ||
         typeof data.token_type !== "string" ||
         data.token_type.toLowerCase() !== "bearer" ||
         !Number.isFinite(data.expires_in) ||
@@ -93,39 +126,107 @@ async function requestAccessToken(): Promise<string> {
         );
     }
 
+    // Renovar el token antes de su vencimiento.
+
     const safetyMargin = Math.min(
         60,
         data.expires_in * 0.1
     );
 
-    cachedToken = {
+    return {
         accessToken: data.access_token,
+
         expiresAt:
             Date.now() +
             (data.expires_in - safetyMargin) * 1000,
     };
-
-    return cachedToken.accessToken;
 }
 
-export async function getEquifaxAccessToken(): Promise<string> {
-    if (process.env.EQUIFAX_ENABLED !== "true") {
-        throw new Error("La integración Equifax está deshabilitada");
-    }
+// ======================================================
+// Obtener token de acceso
+// ======================================================
 
-    if (cachedToken && Date.now() < cachedToken.expiresAt) {
+export async function getEquifaxAccessToken():
+    Promise<string> {
+
+    // Validar siempre la configuración antes
+    // de recuperar un token almacenado.
+
+    const config = getEquifaxConfig();
+
+    const cacheKey = getTokenCacheKey(config);
+
+    const cachedToken = cachedTokens.get(cacheKey);
+
+    // 1. Reutilizar token vigente.
+
+    if (
+        cachedToken &&
+        Date.now() < cachedToken.expiresAt
+    ) {
         return cachedToken.accessToken;
     }
 
-    if (!tokenRequest) {
-        tokenRequest = requestAccessToken().finally(() => {
-            tokenRequest = null;
-        });
+    // 2. Eliminar token vencido.
+
+    if (cachedToken) {
+        cachedTokens.delete(cacheKey);
     }
+
+    // 3. Reutilizar una solicitud OAuth en curso.
+
+    const existingRequest =
+        tokenRequests.get(cacheKey);
+
+    if (existingRequest) {
+        return existingRequest;
+    }
+
+    // 4. Registrar la generación actual de caché.
+
+    const generation = cacheGeneration;
+
+    // 5. Solicitar un nuevo token.
+
+    const tokenRequest = requestAccessToken(config)
+
+        .then((token) => {
+
+            if (generation !== cacheGeneration) {
+                throw new Error(
+                    "La autenticación Equifax fue invalidada"
+                );
+            }
+
+            cachedTokens.set(cacheKey, token);
+
+            return token.accessToken;
+        })
+
+        .finally(() => {
+
+            if (
+                tokenRequests.get(cacheKey) ===
+                tokenRequest
+            ) {
+                tokenRequests.delete(cacheKey);
+            }
+        });
+
+    tokenRequests.set(cacheKey, tokenRequest);
 
     return tokenRequest;
 }
 
+// ======================================================
+// Invalidación de tokens
+// ======================================================
+
 export function invalidateEquifaxToken(): void {
-    cachedToken = null;
+
+    cacheGeneration += 1;
+
+    cachedTokens.clear();
+
+    tokenRequests.clear();
 }

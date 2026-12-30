@@ -90,3 +90,51 @@ export interface EquifaxTestExecutionRequest {
 
     productData: EquifaxTestProductData;
 }
+// ======================================================
+// EAYA - Equifax TEST / UAT
+// Contrato normalizado de respuesta
+// EQ-04.5.2
+// ======================================================
+
+export type EquifaxTestResponseErrorCode =
+    | "INVALID_RESPONSE"
+    | "INVALID_TRANSACTION_ID"
+    | "INVALID_ORIGINAL_TRANSACTION_ID"
+    | "UNCONFIRMED_PROVIDER_STATUS"
+    | "INVALID_CREDIT_RESULT";
+
+export interface EquifaxTestResponseValid {
+
+    valido: true;
+
+    ambiente: "test";
+
+    estadoProveedor: "completed";
+
+    transactionId: string;
+
+    originalTransactionId?: string;
+
+    decisionCrediticia: string;
+
+    scoreCrediticio: number;
+}
+
+export interface EquifaxTestResponseInvalid {
+
+    valido: false;
+
+    ambiente: "test";
+
+    estado: "requiere_revision";
+
+    codigoError: EquifaxTestResponseErrorCode;
+
+    transactionId?: string;
+
+    originalTransactionId?: string;
+}
+
+export type EquifaxTestNormalizedResponse =
+    | EquifaxTestResponseValid
+    | EquifaxTestResponseInvalid;

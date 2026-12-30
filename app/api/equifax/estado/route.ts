@@ -375,50 +375,6 @@ export async function GET(req: NextRequest) {
 
         if (error instanceof EquifaxConfigError) {
 
-    console.warn("[EQUIFAX_CONFIG_DIAGNOSTIC]", {
-        codigo: error.code,
-
-        enabled:
-            process.env.EQUIFAX_ENABLED === "true",
-
-        environmentPresent:
-            Boolean(process.env.EQUIFAX_ENVIRONMENT),
-
-        environmentIsSandbox:
-            process.env.EQUIFAX_ENVIRONMENT === "sandbox",
-
-        environmentIsTest:
-            process.env.EQUIFAX_ENVIRONMENT === "test",
-
-        environmentHasWhitespace:
-            typeof process.env.EQUIFAX_ENVIRONMENT === "string" &&
-            process.env.EQUIFAX_ENVIRONMENT !==
-                process.env.EQUIFAX_ENVIRONMENT.trim(),
-
-        baseUrlPresent:
-            Boolean(process.env.EQUIFAX_BASE_URL),
-
-        baseUrlIsAuthorized:
-            process.env.EQUIFAX_BASE_URL
-                ?.trim()
-                .replace(/\/+$/, "") ===
-            "https://api.sandbox.latam.equifax.com",
-
-        isVercelPreview:
-            process.env.VERCEL_ENV === "preview",
-
-        isVercelProduction:
-            process.env.VERCEL_ENV === "production",
-
-        expectedSupabaseRefIsCorrect:
-            process.env.EQUIFAX_ALLOWED_TEST_SUPABASE_REF ===
-            "qgiqxoevdzbxzhbqnxyx",
-
-        supabaseUrlIsCorrect:
-            process.env.NEXT_PUBLIC_SUPABASE_URL ===
-            "https://qgiqxoevdzbxzhbqnxyx.supabase.co",
-    });
-
             const mensaje =
                 error.code === "DISABLED"
                     ? "La integración Equifax está deshabilitada"

@@ -613,3 +613,250 @@ test("50 - Credenciales TEST no contaminan Sandbox", () => {
         SANDBOX_ENV.EQUIFAX_SCOPE
     );
 });
+
+
+// ======================================================
+// EQ-04.3.7 - Configuración comercial EAYA TEST
+// ======================================================
+
+const TEST_COMMERCIAL_ENV = {
+    EQUIFAX_ENVIRONMENT: "test",
+
+    EQUIFAX_TEST_BASE_URL:
+        "https://api.uat.latam.equifax.com",
+
+    EQUIFAX_TEST_CLIENT_ID:
+        "fake-uat-client-id",
+
+    EQUIFAX_TEST_CLIENT_SECRET:
+        "fake-uat-client-secret",
+
+    EQUIFAX_TEST_SCOPE:
+        "https://api.latam.equifax.com/business/" +
+        "interconnect/v1/decision-orchestrations",
+
+    EQUIFAX_TEST_SECTOR: "XX",
+    EQUIFAX_TEST_BILL_TO: "027492B001",
+    EQUIFAX_TEST_SHIP_TO: "027492B001S0001",
+    EQUIFAX_TEST_FORMAT_REPORT: "H",
+    EQUIFAX_TEST_PRODUCTO: "experto",
+    EQUIFAX_TEST_PRODUCT_NAME: "ARBOX",
+    EQUIFAX_TEST_PRODUCT_ORCH: "ICBOXLITE",
+    EQUIFAX_TEST_CONFIGURATION: "ICBOXLITE",
+    EQUIFAX_TEST_CUSTOMER: "ARICEAYACONSULTING",
+    EQUIFAX_TEST_MODEL: "ICBOXLITEEAYACONSULTING",
+};
+
+const COMMERCIAL_VARIABLES = [
+    "EQUIFAX_TEST_SECTOR",
+    "EQUIFAX_TEST_BILL_TO",
+    "EQUIFAX_TEST_SHIP_TO",
+    "EQUIFAX_TEST_FORMAT_REPORT",
+    "EQUIFAX_TEST_PRODUCTO",
+    "EQUIFAX_TEST_PRODUCT_NAME",
+    "EQUIFAX_TEST_PRODUCT_ORCH",
+    "EQUIFAX_TEST_CONFIGURATION",
+    "EQUIFAX_TEST_CUSTOMER",
+    "EQUIFAX_TEST_MODEL",
+];
+
+function loadTestCommercialConfig(overrides = {}) {
+    return loadRuntimeConfig({
+        ...TEST_COMMERCIAL_ENV,
+        ...overrides,
+    });
+}
+
+test("51 - Configuración comercial EAYA TEST correcta", () => {
+    const result = loadTestCommercialConfig()
+        .getEquifaxTestCommercialConfig();
+
+    assert.deepEqual(
+        JSON.parse(JSON.stringify(result)),
+        {
+            environment: "test",
+
+            executionUrl:
+                "https://api.uat.latam.equifax.com/" +
+                "business/interconnect/v1/" +
+                "decision-orchestrations/execute",
+
+            product: {
+                sector: "XX",
+                billTo: "027492B001",
+                shipTo: "027492B001S0001",
+                formatReport: "H",
+                producto: "experto",
+                productName: "ARBOX",
+                productOrch: "ICBOXLITE",
+                configuration: "ICBOXLITE",
+                customer: "ARICEAYACONSULTING",
+                model: "ICBOXLITEEAYACONSULTING",
+            },
+        }
+    );
+});
+
+// Pruebas 52 a 61:
+// Cada parámetro comercial es obligatorio.
+
+for (const [index, variable] of
+    COMMERCIAL_VARIABLES.entries()) {
+
+    test(`${52 + index} - Parámetro comercial faltante: ${variable}`, () => {
+
+        const config = loadTestCommercialConfig({
+            [variable]: undefined,
+        });
+
+        assert.throws(
+            () => config.getEquifaxTestCommercialConfig(),
+            error =>
+                error.name === "EquifaxConfigError" &&
+                error.code === "CONFIG_ERROR"
+        );
+    });
+}
+
+// Pruebas 62 a 71:
+// Cada parámetro debe coincidir con el contrato EAYA.
+
+for (const [index, variable] of
+    COMMERCIAL_VARIABLES.entries()) {
+
+    test(`${62 + index} - Parámetro comercial no autorizado: ${variable}`, () => {
+
+        const config = loadTestCommercialConfig({
+            [variable]: "VALOR_NO_AUTORIZADO",
+        });
+
+        assert.throws(
+            () => config.getEquifaxTestCommercialConfig(),
+            error =>
+                error.name === "EquifaxConfigError" &&
+                error.code === "CONFIG_ERROR"
+        );
+    });
+}
+
+test("72 - Configuración comercial TEST desde Sandbox bloqueada", () => {
+    const config = loadTestCommercialConfig({
+        EQUIFAX_ENVIRONMENT: "sandbox",
+    });
+
+    assert.throws(
+        () => config.getEquifaxTestCommercialConfig(),
+        error =>
+            error.name === "EquifaxConfigError" &&
+            error.code === "ENVIRONMENT_NOT_ALLOWED"
+    );
+});
+
+test("73 - Configuración comercial desde LIVE bloqueada", () => {
+    const config = loadTestCommercialConfig({
+        EQUIFAX_ENVIRONMENT: "live",
+    });
+
+    assert.throws(
+        () => config.getEquifaxTestCommercialConfig(),
+        error =>
+            error.name === "EquifaxConfigError" &&
+            error.code === "ENVIRONMENT_NOT_ALLOWED"
+    );
+});
+
+test("74 - Configuración comercial desde Production bloqueada", () => {
+    const config = loadTestCommercialConfig({
+        VERCEL_ENV: "production",
+    });
+
+    assert.throws(
+        () => config.getEquifaxTestCommercialConfig(),
+        error =>
+            error.name === "EquifaxConfigError" &&
+            error.code === "DATABASE_ENVIRONMENT_MISMATCH"
+    );
+});
+
+test("75 - Configuración comercial desde Supabase incorrecto", () => {
+    const config = loadTestCommercialConfig({
+        NEXT_PUBLIC_SUPABASE_URL:
+            "https://abcdefghijklmnopqrst.supabase.co",
+    });
+
+    assert.throws(
+        () => config.getEquifaxTestCommercialConfig(),
+        error =>
+            error.name === "EquifaxConfigError" &&
+            error.code === "DATABASE_ENVIRONMENT_MISMATCH"
+    );
+});
+
+test("76 - Configuración comercial con integración deshabilitada", () => {
+    const config = loadTestCommercialConfig({
+        EQUIFAX_ENABLED: "false",
+    });
+
+    assert.throws(
+        () => config.getEquifaxTestCommercialConfig(),
+        error =>
+            error.name === "EquifaxConfigError" &&
+            error.code === "DISABLED"
+    );
+});
+
+test("77 - Configuración comercial sin credenciales OAuth", () => {
+    const config = loadTestCommercialConfig({
+        EQUIFAX_TEST_CLIENT_SECRET: undefined,
+    });
+
+    assert.throws(
+        () => config.getEquifaxTestCommercialConfig(),
+        error =>
+            error.name === "EquifaxConfigError" &&
+            error.code === "CONFIG_ERROR"
+    );
+});
+
+test("78 - Configuración comercial con URL incorrecta", () => {
+    const config = loadTestCommercialConfig({
+        EQUIFAX_TEST_BASE_URL:
+            "https://api.latam.equifax.com",
+    });
+
+    assert.throws(
+        () => config.getEquifaxTestCommercialConfig(),
+        error =>
+            error.name === "EquifaxConfigError" &&
+            error.code === "ENVIRONMENT_NOT_ALLOWED"
+    );
+});
+
+test("79 - Configuración comercial con scope incorrecto", () => {
+    const config = loadTestCommercialConfig({
+        EQUIFAX_TEST_SCOPE: "scope-no-autorizado",
+    });
+
+    assert.throws(
+        () => config.getEquifaxTestCommercialConfig(),
+        error =>
+            error.name === "EquifaxConfigError" &&
+            error.code === "CONFIG_ERROR"
+    );
+});
+
+test("80 - Configuración comercial completa no habilita ejecución", () => {
+    const config = loadTestCommercialConfig();
+
+    const commercial =
+        config.getEquifaxTestCommercialConfig();
+
+    assert.equal(commercial.environment, "test");
+
+    assert.throws(
+        () => config.getEquifaxConfig(),
+        error =>
+            error.name === "EquifaxConfigError" &&
+            error.code === "ENVIRONMENT_NOT_ALLOWED"
+    );
+});

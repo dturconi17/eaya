@@ -3,8 +3,8 @@ import "server-only";
 import { createHash } from "node:crypto";
 
 import {
-    getEquifaxConfig,
-    type EquifaxRuntimeConfig,
+    getEquifaxOAuthConfig,
+    type EquifaxOAuthRuntimeConfig,
 } from "./config";
 
 // ======================================================
@@ -39,7 +39,7 @@ let cacheGeneration = 0;
 // ======================================================
 
 function getTokenCacheKey(
-    config: EquifaxRuntimeConfig
+    config: EquifaxOAuthRuntimeConfig
 ): string {
 
     return createHash("sha256")
@@ -60,7 +60,7 @@ function getTokenCacheKey(
 // ======================================================
 
 async function requestAccessToken(
-    config: EquifaxRuntimeConfig
+    config: EquifaxOAuthRuntimeConfig
 ): Promise<CachedToken> {
 
     const {
@@ -152,7 +152,7 @@ export async function getEquifaxAccessToken():
     // Validar siempre la configuración antes
     // de recuperar un token almacenado.
 
-    const config = getEquifaxConfig();
+    const config = getEquifaxOAuthConfig();
 
     const cacheKey = getTokenCacheKey(config);
 

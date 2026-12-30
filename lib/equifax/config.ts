@@ -32,12 +32,33 @@ export interface EquifaxOAuthConfig {
     tokenUrl: string;
 }
 
+export interface EquifaxOAuthRuntimeConfig {
+    environment: EquifaxNonProductionEnvironment;
+    oauth: EquifaxOAuthConfig;
+}
+
 export interface EquifaxProductConfig {
     productName: string;
     productOrch: string;
     configuration: string;
     customer: string;
     model: string;
+}
+
+export interface EquifaxTestProductConfig
+    extends EquifaxProductConfig {
+
+    sector: string;
+    billTo: string;
+    shipTo: string;
+    formatReport: string;
+    producto: string;
+}
+
+export interface EquifaxTestCommercialConfig {
+    environment: "test";
+    executionUrl: string;
+    product: EquifaxTestProductConfig;
 }
 
 export interface EquifaxOperationConfig {
@@ -281,6 +302,41 @@ const SANDBOX_EXECUTION_URL =
     "decision-orchestrations/execute";
 
 // ======================================================
+// URLs autorizadas de TEST / UAT
+// ======================================================
+
+const TEST_BASE_URL =
+    "https://api.uat.latam.equifax.com";
+
+const TEST_TOKEN_URL =
+    `${TEST_BASE_URL}/v2/oauth/token`;
+
+const TEST_EXECUTION_URL =
+    `${TEST_BASE_URL}/business/interconnect/v1/` +
+    "decision-orchestrations/execute";
+
+const TEST_SCOPE =
+    "https://api.latam.equifax.com/business/" +
+    "interconnect/v1/decision-orchestrations";
+
+    // ======================================================
+// Parámetros comerciales autorizados EAYA TEST
+// ======================================================
+
+const TEST_PRODUCT_EXPECTED: EquifaxTestProductConfig = {
+    sector: "XX",
+    billTo: "027492B001",
+    shipTo: "027492B001S0001",
+    formatReport: "H",
+    producto: "experto",
+    productName: "ARBOX",
+    productOrch: "ICBOXLITE",
+    configuration: "ICBOXLITE",
+    customer: "ARICEAYACONSULTING",
+    model: "ICBOXLITEEAYACONSULTING",
+};
+
+// ======================================================
 // Configuración integral de Sandbox
 // ======================================================
 
@@ -358,13 +414,150 @@ function getSandboxConfig(): EquifaxRuntimeConfig {
 }
 
 // ======================================================
+// Configuración OAuth de TEST / UAT
+// ======================================================
+
+function getTestOAuthConfig():
+    EquifaxOAuthRuntimeConfig {
+
+    const baseUrl = getRequiredEnv(
+        "EQUIFAX_TEST_BASE_URL"
+    ).replace(/\/+$/, "");
+
+    if (baseUrl !== TEST_BASE_URL) {
+        throw new EquifaxConfigError(
+            "ENVIRONMENT_NOT_ALLOWED",
+            "URL Equifax TEST no autorizada."
+        );
+    }
+
+    const scope = getRequiredEnv(
+        "EQUIFAX_TEST_SCOPE"
+    );
+
+    if (scope !== TEST_SCOPE) {
+        throw new EquifaxConfigError(
+            "CONFIG_ERROR",
+            "Scope Equifax TEST no autorizado."
+        );
+    }
+
+    return {
+        environment: "test",
+
+        oauth: {
+            clientId: getRequiredEnv(
+                "EQUIFAX_TEST_CLIENT_ID"
+            ),
+
+            clientSecret: getRequiredEnv(
+                "EQUIFAX_TEST_CLIENT_SECRET"
+            ),
+
+            scope,
+
+            tokenUrl: TEST_TOKEN_URL,
+        },
+    };
+}
+
+// ======================================================
+// Configuración comercial TEST / UAT
+// ======================================================
+
+export function getEquifaxTestCommercialConfig():
+    EquifaxTestCommercialConfig {
+
+    const environment =
+        getEquifaxRuntimeEnvironment();
+
+    if (environment !== "test") {
+        throw new EquifaxConfigError(
+            "ENVIRONMENT_NOT_ALLOWED",
+            "Configuración comercial exclusiva de TEST."
+        );
+    }
+
+    // Validar también la configuración OAuth TEST.
+    getTestOAuthConfig();
+
+    const product: EquifaxTestProductConfig = {
+
+        sector: getRequiredEnv(
+            "EQUIFAX_TEST_SECTOR"
+        ),
+
+        billTo: getRequiredEnv(
+            "EQUIFAX_TEST_BILL_TO"
+        ),
+
+        shipTo: getRequiredEnv(
+            "EQUIFAX_TEST_SHIP_TO"
+        ),
+
+        formatReport: getRequiredEnv(
+            "EQUIFAX_TEST_FORMAT_REPORT"
+        ),
+
+        producto: getRequiredEnv(
+            "EQUIFAX_TEST_PRODUCTO"
+        ),
+
+        productName: getRequiredEnv(
+            "EQUIFAX_TEST_PRODUCT_NAME"
+        ),
+
+        productOrch: getRequiredEnv(
+            "EQUIFAX_TEST_PRODUCT_ORCH"
+        ),
+
+        configuration: getRequiredEnv(
+            "EQUIFAX_TEST_CONFIGURATION"
+        ),
+
+        customer: getRequiredEnv(
+            "EQUIFAX_TEST_CUSTOMER"
+        ),
+
+        model: getRequiredEnv(
+            "EQUIFAX_TEST_MODEL"
+        ),
+    };
+
+    const keys = Object.keys(
+        TEST_PRODUCT_EXPECTED
+    ) as Array<keyof EquifaxTestProductConfig>;
+
+    for (const key of keys) {
+
+        if (product[key] !== TEST_PRODUCT_EXPECTED[key]) {
+
+            throw new EquifaxConfigError(
+                "CONFIG_ERROR",
+                `Parámetro comercial TEST no autorizado: ${key}`
+            );
+        }
+    }
+
+    return {
+        environment: "test",
+        executionUrl: TEST_EXECUTION_URL,
+        product,
+    };
+}
+
+// ======================================================
 // Configuración integral de TEST
 // ======================================================
 
 function getTestConfig(): EquifaxRuntimeConfig {
 
-    // TEST permanece bloqueado hasta confirmar
-    // el contrato técnico y las URLs del proveedor.
+    // OAuth TEST/UAT validado desde Postman.
+    // URLs confirmadas mediante la colección oficial.
+    //
+    // La ejecución crediticia permanece bloqueada
+    // hasta completar la configuración, los adaptadores,
+    // las protecciones y las pruebas correspondientes.
 
     throw new EquifaxConfigError(
         "ENVIRONMENT_NOT_ALLOWED",
@@ -393,6 +586,38 @@ export function getEquifaxConfig(): EquifaxRuntimeConfig {
             throw new EquifaxConfigError(
                 "ENVIRONMENT_NOT_ALLOWED",
                 "Ambiente Equifax no habilitado."
+            );
+    }
+}
+
+// ======================================================
+// Configuración centralizada de autenticación OAuth
+// ======================================================
+
+export function getEquifaxOAuthConfig():
+    EquifaxOAuthRuntimeConfig {
+
+    const environment =
+        getEquifaxRuntimeEnvironment();
+
+    switch (environment) {
+
+        case "sandbox": {
+            const config = getSandboxConfig();
+
+            return {
+                environment: config.environment,
+                oauth: config.oauth,
+            };
+        }
+
+        case "test":
+            return getTestOAuthConfig();
+
+        default:
+            throw new EquifaxConfigError(
+                "ENVIRONMENT_NOT_ALLOWED",
+                "Ambiente Equifax OAuth no habilitado."
             );
     }
 }

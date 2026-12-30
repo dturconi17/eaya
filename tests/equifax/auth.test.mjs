@@ -51,7 +51,33 @@ const DEFAULT_ENV = {
 
     EQUIFAX_SANDBOX_ENTITY_KEY: "987654321",
 };
+// ======================================================
+// Configuración ficticia TEST / UAT
+// EQ-04.3.5
+// ======================================================
 
+const UAT_TOKEN_URL =
+    "https://api.uat.latam.equifax.com/v2/oauth/token";
+
+const UAT_SCOPE =
+    "https://api.latam.equifax.com/business/" +
+    "interconnect/v1/decision-orchestrations";
+
+const UAT_ENV = {
+
+    EQUIFAX_ENVIRONMENT: "test",
+
+    EQUIFAX_TEST_BASE_URL:
+        "https://api.uat.latam.equifax.com",
+
+    EQUIFAX_TEST_CLIENT_ID:
+        "fake-uat-client-id",
+
+    EQUIFAX_TEST_CLIENT_SECRET:
+        "fake-uat-client-secret",
+
+    EQUIFAX_TEST_SCOPE: UAT_SCOPE,
+};
 // ======================================================
 // Compilar los módulos TypeScript
 // ======================================================
@@ -241,6 +267,7 @@ function createHarness(overrides = {}) {
     return {
 
         auth: authModule.exports,
+        config: configModule.exports,
 
         env,
         calls,
@@ -537,13 +564,13 @@ const blockedCases = [
         code: "DISABLED",
     },
 
-    {
-        number: "13",
-        name: "Ambiente TEST bloqueado",
-        variable: "EQUIFAX_ENVIRONMENT",
-        value: "test",
-        code: "ENVIRONMENT_NOT_ALLOWED",
-    },
+{
+    number: "13",
+    name: "Ambiente TEST sin configuración OAuth",
+    variable: "EQUIFAX_ENVIRONMENT",
+    value: "test",
+    code: "CONFIG_ERROR",
+},
 
     {
         number: "14",
@@ -795,4 +822,347 @@ test("25 - Invalidación durante solicitud OAuth", async () => {
     );
 
     assert.equal(h.calls.length, 2);
+});
+
+// ======================================================
+// 26 a 45 - Autenticación OAuth TEST / UAT
+// EQ-04.3.5
+// ======================================================
+
+test("26 - Autenticación OAuth TEST exitosa", async () => {
+
+    const h = createHarness(UAT_ENV);
+
+    h.setFetchHandler(async () =>
+        oauthResponse("fake-uat-token")
+    );
+
+    const token =
+        await h.auth.getEquifaxAccessToken();
+
+    assert.equal(token, "fake-uat-token");
+    assert.equal(h.calls.length, 1);
+});
+
+test("27 - Endpoint OAuth TEST autorizado", async () => {
+
+    const h = createHarness(UAT_ENV);
+
+    await h.auth.getEquifaxAccessToken();
+
+    const request = h.calls[0];
+
+    assert.equal(request.url, UAT_TOKEN_URL);
+    assert.equal(request.options.method, "POST");
+    assert.equal(request.options.redirect, "error");
+    assert.equal(request.options.cache, "no-store");
+});
+
+test("28 - Credenciales y scope TEST correctos", async () => {
+
+    const h = createHarness(UAT_ENV);
+
+    await h.auth.getEquifaxAccessToken();
+
+    const options = h.calls[0].options;
+
+    const expectedCredentials = Buffer.from(
+        "fake-uat-client-id:fake-uat-client-secret"
+    ).toString("base64");
+
+    assert.equal(
+        options.headers.Authorization,
+        `Basic ${expectedCredentials}`
+    );
+
+    assert.equal(
+        options.headers["Content-Type"],
+        "application/x-www-form-urlencoded"
+    );
+
+    const body = new URLSearchParams(options.body);
+
+    assert.equal(
+        body.get("grant_type"),
+        "client_credentials"
+    );
+
+    assert.equal(
+        body.get("scope"),
+        UAT_SCOPE
+    );
+});
+
+// ======================================================
+// Variables TEST obligatorias
+// ======================================================
+
+const missingUatVariables = [
+    "EQUIFAX_TEST_BASE_URL",
+    "EQUIFAX_TEST_CLIENT_ID",
+    "EQUIFAX_TEST_CLIENT_SECRET",
+    "EQUIFAX_TEST_SCOPE",
+];
+
+for (const [index, variable] of
+    missingUatVariables.entries()) {
+
+    test(
+        `${29 + index} - Variable TEST faltante: ${variable}`,
+        async () => {
+
+            const h = createHarness({
+                ...UAT_ENV,
+                [variable]: undefined,
+            });
+
+            await assert.rejects(
+                () => h.auth.getEquifaxAccessToken(),
+                error =>
+                    error.name === "EquifaxConfigError" &&
+                    error.code === "CONFIG_ERROR"
+            );
+
+            assert.equal(h.calls.length, 0);
+        }
+    );
+}
+
+// ======================================================
+// Protección de endpoints TEST
+// ======================================================
+
+const invalidUatUrls = [
+    "https://api.latam.equifax.com",
+    "https://api.sandbox.latam.equifax.com",
+    "http://api.uat.latam.equifax.com",
+    "https://api.uat.latam.equifax.com.example.com",
+];
+
+for (const [index, url] of invalidUatUrls.entries()) {
+
+    test(
+        `${33 + index} - URL TEST no autorizada`,
+        async () => {
+
+            const h = createHarness({
+                ...UAT_ENV,
+                EQUIFAX_TEST_BASE_URL: url,
+            });
+
+            await assert.rejects(
+                () => h.auth.getEquifaxAccessToken(),
+                error =>
+                    error.name === "EquifaxConfigError" &&
+                    error.code === "ENVIRONMENT_NOT_ALLOWED"
+            );
+
+            assert.equal(h.calls.length, 0);
+        }
+    );
+}
+
+test("37 - Scope TEST incorrecto", async () => {
+
+    const h = createHarness({
+        ...UAT_ENV,
+        EQUIFAX_TEST_SCOPE: "unauthorized-scope",
+    });
+
+    await assert.rejects(
+        () => h.auth.getEquifaxAccessToken(),
+        error =>
+            error.name === "EquifaxConfigError" &&
+            error.code === "CONFIG_ERROR"
+    );
+
+    assert.equal(h.calls.length, 0);
+});
+
+test("38 - OAuth TEST desde Vercel Production", async () => {
+
+    const h = createHarness({
+        ...UAT_ENV,
+        VERCEL_ENV: "production",
+    });
+
+    await assert.rejects(
+        () => h.auth.getEquifaxAccessToken(),
+        error =>
+            error.name === "EquifaxConfigError" &&
+            error.code === "DATABASE_ENVIRONMENT_MISMATCH"
+    );
+
+    assert.equal(h.calls.length, 0);
+});
+
+test("39 - OAuth TEST desde Supabase no autorizado", async () => {
+
+    const h = createHarness({
+        ...UAT_ENV,
+
+        NEXT_PUBLIC_SUPABASE_URL:
+            "https://abcdefghijklmnopqrst.supabase.co",
+    });
+
+    await assert.rejects(
+        () => h.auth.getEquifaxAccessToken(),
+        error =>
+            error.name === "EquifaxConfigError" &&
+            error.code === "DATABASE_ENVIRONMENT_MISMATCH"
+    );
+
+    assert.equal(h.calls.length, 0);
+});
+
+test("40 - OAuth TEST sin fallback a Sandbox", async () => {
+
+    const h = createHarness({
+        ...UAT_ENV,
+
+        EQUIFAX_TEST_CLIENT_ID: undefined,
+        EQUIFAX_TEST_CLIENT_SECRET: undefined,
+    });
+
+    assert.ok(h.env.EQUIFAX_CLIENT_ID);
+    assert.ok(h.env.EQUIFAX_CLIENT_SECRET);
+
+    await assert.rejects(
+        () => h.auth.getEquifaxAccessToken(),
+        error =>
+            error.name === "EquifaxConfigError" &&
+            error.code === "CONFIG_ERROR"
+    );
+
+    assert.equal(h.calls.length, 0);
+});
+
+test("41 - Caché TEST independiente de Sandbox", async () => {
+
+    const h = createHarness({
+        ...UAT_ENV,
+        EQUIFAX_ENVIRONMENT: "sandbox",
+    });
+
+    h.setFetchHandler(async () =>
+        oauthResponse("sandbox-token")
+    );
+
+    const sandboxToken =
+        await h.auth.getEquifaxAccessToken();
+
+    h.env.EQUIFAX_ENVIRONMENT = "test";
+
+    h.setFetchHandler(async () =>
+        oauthResponse("uat-token")
+    );
+
+    const uatToken =
+        await h.auth.getEquifaxAccessToken();
+
+    assert.equal(sandboxToken, "sandbox-token");
+    assert.equal(uatToken, "uat-token");
+    assert.equal(h.calls.length, 2);
+
+    assert.equal(h.calls[0].url, TOKEN_URL);
+    assert.equal(h.calls[1].url, UAT_TOKEN_URL);
+
+    assert.equal(
+        await h.auth.getEquifaxAccessToken(),
+        "uat-token"
+    );
+
+    h.env.EQUIFAX_ENVIRONMENT = "sandbox";
+
+    assert.equal(
+        await h.auth.getEquifaxAccessToken(),
+        "sandbox-token"
+    );
+
+    assert.equal(h.calls.length, 2);
+});
+
+test("42 - Rotación de credenciales TEST", async () => {
+
+    const h = createHarness(UAT_ENV);
+
+    await h.auth.getEquifaxAccessToken();
+
+    h.env.EQUIFAX_TEST_CLIENT_SECRET =
+        "rotated-uat-secret";
+
+    h.setFetchHandler(async () =>
+        oauthResponse("rotated-uat-token")
+    );
+
+    const token =
+        await h.auth.getEquifaxAccessToken();
+
+    assert.equal(token, "rotated-uat-token");
+    assert.equal(h.calls.length, 2);
+
+    const expectedCredentials = Buffer.from(
+        "fake-uat-client-id:rotated-uat-secret"
+    ).toString("base64");
+
+    assert.equal(
+        h.calls[1].options.headers.Authorization,
+        `Basic ${expectedCredentials}`
+    );
+});
+
+test("43 - OAuth TEST válido con ejecución bloqueada", async () => {
+
+    const h = createHarness(UAT_ENV);
+
+    const token =
+        await h.auth.getEquifaxAccessToken();
+
+    assert.equal(token, "fake-access-token");
+
+    assert.throws(
+        () => h.config.getEquifaxConfig(),
+        error =>
+            error.name === "EquifaxConfigError" &&
+            error.code === "ENVIRONMENT_NOT_ALLOWED"
+    );
+
+    assert.equal(h.calls.length, 1);
+});
+
+test("44 - OAuth TEST deshabilitado con token vigente", async () => {
+
+    const h = createHarness(UAT_ENV);
+
+    await h.auth.getEquifaxAccessToken();
+
+    h.env.EQUIFAX_ENABLED = "false";
+
+    await assert.rejects(
+        () => h.auth.getEquifaxAccessToken(),
+        error =>
+            error.name === "EquifaxConfigError" &&
+            error.code === "DISABLED"
+    );
+
+    assert.equal(h.calls.length, 1);
+});
+
+test("45 - OAuth TEST rechaza scope inválido con token vigente", async () => {
+
+    const h = createHarness(UAT_ENV);
+
+    await h.auth.getEquifaxAccessToken();
+
+    h.env.EQUIFAX_TEST_SCOPE =
+        "unauthorized-scope";
+
+    await assert.rejects(
+        () => h.auth.getEquifaxAccessToken(),
+        error =>
+            error.name === "EquifaxConfigError" &&
+            error.code === "CONFIG_ERROR"
+    );
+
+    assert.equal(h.calls.length, 1);
 });

@@ -138,3 +138,32 @@ export interface EquifaxTestResponseInvalid {
 export type EquifaxTestNormalizedResponse =
     | EquifaxTestResponseValid
     | EquifaxTestResponseInvalid;
+
+// ======================================================
+// EAYA - Equifax TEST / UAT
+// Contrato de ejecucion integrada
+// EQ-04.6.2
+// ======================================================
+
+export type EquifaxTestExecutionErrorCode =
+    | "CONFIG_CHANGED"
+    | "OAUTH_ERROR"
+    | "INVALID_ACCESS_TOKEN"
+    | "NETWORK_OR_TIMEOUT"
+    | "HTTP_ERROR"
+    | "INVALID_JSON";
+
+export interface EquifaxTestExecutionResult {
+
+    ambiente: "test";
+
+    simulado: true;
+
+    habilitaContratacion: false;
+
+    httpStatus: number;
+
+    duracionMs: number;
+
+    respuesta: EquifaxTestNormalizedResponse;
+}

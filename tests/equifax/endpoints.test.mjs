@@ -455,10 +455,13 @@ function setup(options = {}) {
             URLSearchParams,
 
             console: {
-                error(...args) {
-                    record("log", { args });
-                },
-            },
+    error(...args) {
+        record("log", { args });
+    },
+    warn(...args) {
+        record("log", { args });
+    },
+},
 
             fetch() {
                 record("unexpectedFetch");

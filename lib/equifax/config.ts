@@ -621,3 +621,67 @@ export function getEquifaxOAuthConfig():
             );
     }
 }
+
+/**
+ * Documentos autorizados para pruebas Equifax UAT.
+ *
+ * No habilita la ejecución de consultas crediticias.
+ */
+export function getEquifaxTestAllowedDocuments():
+    readonly number[] {
+
+    const environment =
+        getEquifaxRuntimeEnvironment();
+
+    if (environment !== "test") {
+        throw new EquifaxConfigError(
+            "ENVIRONMENT_NOT_ALLOWED",
+            "Documentos exclusivos de Equifax TEST."
+        );
+    }
+
+    const raw = getRequiredEnv(
+        "EQUIFAX_TEST_ALLOWED_DOCUMENTS"
+    );
+
+    const values = raw
+        .split(",")
+        .map(value => value.trim());
+
+    const documents: number[] = [];
+
+    for (const value of values) {
+
+        if (!/^[1-9][0-9]*$/.test(value)) {
+            throw new EquifaxConfigError(
+                "CONFIG_ERROR",
+                "Configuración de documentos TEST inválida."
+            );
+        }
+
+        const document = Number(value);
+
+        if (
+            !Number.isSafeInteger(document) ||
+            document <= 0
+        ) {
+            throw new EquifaxConfigError(
+                "CONFIG_ERROR",
+                "Configuración de documentos TEST inválida."
+            );
+        }
+
+        documents.push(document);
+    }
+
+    if (documents.length === 0) {
+        throw new EquifaxConfigError(
+            "CONFIG_ERROR",
+            "No existen documentos TEST autorizados."
+        );
+    }
+
+    return Object.freeze(
+        [...new Set(documents)]
+    );
+}
